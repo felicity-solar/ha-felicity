@@ -1,0 +1,128 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements_test.txt
+
+      - name: Verify versions
+        env:
+          TAG_NAME: ${{ github.ref_name }}
+        run: python scripts/check_repository.py --expected-version "${TAG_NAME#v}"
+
+      - name: Ruff check
+        run: python -m ruff check .
+
+      - name: Ruff format check
+        run: python -m ruff format --check .
+
+      - name: Tests
+        run: python -m pytest -q
+
+      - name: Build release notes
+        env:
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          python - <<'PY' > release_notes.md
+          import os
+          from pathlib import Path
+
+          version = os.environ["TAG_NAME"].lstrip("v")
+          changelog = Path("CHANGELOG.md").read_text(encoding="utf-8")
+          marker = f"## [{version}]"
+          start = changelog.find(marker)
+          if start == -1:
+              body = f"Release {version}. See CHANGELOG.md for details."
+          else:
+              end = changelog.find("\n## [", start + len(marker))
+              body = changelog[start:end if end != -1 else None].strip()
+          print(body)
+          print()
+          print("### Installation")
+          print()
+          print("1. Download `felicity_energy.zip` (or install via HACS as a custom repository).")
+          print("2. Extract so that `custom_components/felicity_energy/manifest.json` exists.")
+          print("3. Restart Home Assistant and add the integration.")
+          PY
+
+      - name: Build ZIP
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          from zipfile import ZIP_DEFLATED, ZipFile
+
+          source = Path("custom_components/felicity_energy")
+          target = Path("felicity_energy.zip")
+          if not (source / "manifest.json").is_file():
+              raise SystemExit("Integration source is missing")
+          with ZipFile(target, "w", ZIP_DEFLATED) as archive:
+              for path in sorted(source.rglob("*")):
+                  if not path.is_file():
+                      continue
+                  if "__pycache__" in path.parts or path.suffix == ".pyc":
+                      continue
+                  archive.write(path, path.relative_to("custom_components"))
+          print(f"Built {target} ({target.stat().st_size} bytes)")
+          PY
+          python - <<'PY'
+          from zipfile import ZipFile
+
+          with ZipFile("felicity_energy.zip") as archive:
+              names = archive.namelist()
+          required = {
+              "felicity_energy/manifest.json",
+              "felicity_energy/__init__.py",
+              "felicity_energy/api_cloud.py",
+              "felicity_energy/config_flow.py",
+              "felicity_energy/const.py",
+              "felicity_energy/coordinator.py",
+              "felicity_energy/energy.py",
+              "felicity_energy/sensor.py",
+              "felicity_energy/strings.json",
+              "felicity_energy/translations/en.json",
+              "felicity_energy/translations/de.json",
+          }
+          missing = sorted(required - set(names))
+          if missing:
+              raise SystemExit(f"ZIP is missing files: {missing}")
+          print(f"ZIP contains {len(names)} files with the expected root folder.")
+          PY
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          set -eu
+          if gh release view "$TAG_NAME" >/dev/null 2>&1; then
+            gh release edit "$TAG_NAME" \
+              --title "Felicity Energy $TAG_NAME" \
+              --notes-file release_notes.md
+          else
+            gh release create "$TAG_NAME" \
+              --title "Felicity Energy $TAG_NAME" \
+              --notes-file release_notes.md
+          fi
+          gh release upload "$TAG_NAME" felicity_energy.zip --clobber
+          echo "Published https://github.com/${GITHUB_REPOSITORY}/releases/tag/$TAG_NAME"

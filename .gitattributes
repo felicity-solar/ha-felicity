@@ -1,0 +1,10 @@
+# Normalise line endings: the repository, CI and the release ZIP use LF.
+# Without this, a Windows checkout can commit CRLF and turn a formatting-only
+# change into a whole-file diff.
+* text=auto eol=lf
+
+# Binary assets must not be converted.
+*.png binary
+*.jpg binary
+*.ico binary
+*.zip binary

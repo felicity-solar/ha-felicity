@@ -1,0 +1,259 @@
+{
+  "title": "Felicity Energy",
+  "config": {
+    "step": {
+      "user": {
+        "title": "Felicity Energy",
+        "description": "Sign-in needs the Open API password that Felicity issues for this account; the FSolar app password does not work.",
+        "data": {
+          "server": "Server",
+          "auth_mode": "Authentication method",
+          "username": "E-mail address",
+          "password": "Open API password"
+        }
+      },
+      "login": {
+        "title": "Sign in to Felicity Cloud",
+        "description": "Enter the Open API password that Felicity issued for this account.",
+        "data": {
+          "username": "E-mail address",
+          "password": "Open API password"
+        }
+      },
+      "reauth_confirm": {
+        "title": "Renew Felicity Energy credentials",
+        "description": "The stored credentials for mode **{mode}** are no longer valid. Select submit to renew them."
+      },
+      "plants": {
+        "title": "Select plants",
+        "description": "Choose the plants this account should read. Each plant becomes its own energy system; nothing is connected automatically.",
+        "data": {
+          "plants": "Plants"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Could not reach Felicity Cloud or the token endpoint.",
+      "invalid_auth": "The credentials were rejected.",
+      "no_data": "Authentication succeeded, but the account returned no live measurements.",
+      "api_error": "Felicity Cloud returned an unexpected API error.",
+      "server_upgrade_required": "The Felicity Cloud refused this client generation (code 1006062). Check that the selected server matches the account (International or Europe) and update the integration to the latest release.",
+      "unknown": "Unexpected error. Check the Home Assistant log for details.",
+      "no_plants_selected": "Select at least one plant.",
+      "required": "This field is required."
+    },
+    "abort": {
+      "already_configured": "This Felicity account is already set up. Open Settings → Devices & services → Felicity Energy and add further plants with “Add plant” (the + button next to “Add device”).",
+      "reauth_not_supported": "This entry cannot be reauthenticated.",
+      "reauth_successful": "Credentials were updated successfully.",
+      "reconfigure_successful": "The credentials were updated successfully.",
+      "reconfigure_not_supported": "This entry cannot be reconfigured.",
+      "account_change_not_supported": "This integration is already set up for another account. Reconfigure keeps the existing account; add a new integration for a different one.",
+      "no_devices": "The account contains no stand-alone inverter and no master, so there is nothing to connect.",
+      "no_plants": "No devices found for this account. Create a plant in the Felicity app (it needs a master or a stand-alone inverter) and try again."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Felicity Energy options",
+        "description": "Polling below 60 seconds is not recommended because Felicity Cloud updates its live values slowly and rate-limits frequent requests.",
+        "data": {
+          "scan_interval": "Polling interval",
+          "grid_power_sign": "Grid power sign convention",
+          "create_dashboard": "Create a dashboard in the sidebar for this account",
+          "enable_controls": "Enable controls (write settings to the inverter)"
+        }
+      }
+    }
+  },
+  "selector": {
+    "auth_mode": {
+      "options": {
+        "login": "Sign in with e-mail and password",
+        "demo": "Demo mode (simulated values, no credentials)"
+      }
+    },
+    "grid_power_sign": {
+      "options": {
+        "positive_import": "Positive value = grid import",
+        "positive_export": "Positive value = grid export"
+      }
+    },
+    "server": {
+      "options": {
+        "international": "International",
+        "europe": "Europe"
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "solar_generation_power": {
+        "name": "Solar generation power"
+      },
+      "battery_soc": {
+        "name": "Battery state of charge"
+      },
+      "battery_power": {
+        "name": "Battery charge/discharge power"
+      },
+      "grid_power": {
+        "name": "Grid import/export power"
+      },
+      "home_power": {
+        "name": "House load"
+      },
+      "solar_energy": {
+        "name": "Solar energy"
+      },
+      "grid_import_energy": {
+        "name": "Grid import energy"
+      },
+      "grid_export_energy": {
+        "name": "Grid export energy"
+      },
+      "battery_charge_energy": {
+        "name": "Battery charge energy"
+      },
+      "battery_discharge_energy": {
+        "name": "Battery discharge energy"
+      },
+      "home_energy": {
+        "name": "Home consumption energy"
+      },
+      "collector_sn": {
+        "name": "Collector serial number"
+      },
+      "last_fault": {
+        "name": "Last fault"
+      },
+      "device_status": {
+        "name": "Device status"
+      },
+      "device_model": {
+        "name": "Device model"
+      },
+      "operated_mode": {
+        "name": "Operating mode (setting)"
+      },
+      "grid_auto_start_charge_soc": {
+        "name": "Grid auto start charge SOC"
+      },
+      "grid_auto_exit_charge_soc": {
+        "name": "Grid auto exit charge SOC"
+      },
+      "gen_auto_start_charge_soc": {
+        "name": "Generator auto start charge SOC"
+      },
+      "gen_auto_exit_charge_soc": {
+        "name": "Generator auto exit charge SOC"
+      },
+      "battery_max_charged_current": {
+        "name": "Battery max charge current"
+      },
+      "battery_max_discharge_current": {
+        "name": "Battery max discharge current"
+      },
+      "heat_sink_temp": {
+        "name": "Heat sink temperature"
+      },
+      "ambient_temp": {
+        "name": "Ambient temperature"
+      },
+      "firmware_version": {
+        "name": "Firmware version"
+      },
+      "rated_power": {
+        "name": "Rated power"
+      },
+      "plant_solar_power": {
+        "name": "Plant solar power"
+      },
+      "plant_grid_power": {
+        "name": "Plant grid power"
+      },
+      "plant_battery_power": {
+        "name": "Plant battery power"
+      },
+      "plant_home_power": {
+        "name": "Plant home load"
+      },
+      "plant_battery_soc": {
+        "name": "Plant battery state of charge"
+      }
+    },
+    "binary_sensor": {
+      "problem": {
+        "name": "Problem"
+      }
+    },
+    "select": {
+      "operated_mode": {
+        "name": "Operating mode",
+        "state": {
+          "Selling First": "Selling First",
+          "Zero Export To Grid Port": "Zero Export To Grid Port",
+          "Zero Export To CT": "Zero Export To CT",
+          "Selling First To CT": "Selling First To CT"
+        }
+      }
+    },
+    "number": {
+      "grid_auto_start_charge_soc": {
+        "name": "Grid charging start SOC"
+      },
+      "grid_auto_exit_charge_soc": {
+        "name": "Grid charging stop SOC"
+      },
+      "gen_auto_start_charge_soc": {
+        "name": "Generator start SOC"
+      },
+      "gen_auto_exit_charge_soc": {
+        "name": "Generator stop SOC"
+      },
+      "battery_max_charged_current": {
+        "name": "Maximum charge current"
+      },
+      "battery_max_discharge_current": {
+        "name": "Maximum discharge current"
+      }
+    }
+  },
+  "config_subentries": {
+    "plant": {
+      "entry_type": "Plant",
+      "initiate_flow": {
+        "user": "Add plant",
+        "reconfigure": "Reconfigure plant"
+      },
+      "step": {
+        "user": {
+          "title": "Add plant",
+          "description": "Choose another plant of this account.",
+          "data": {
+            "plants": "Plant"
+          }
+        }
+      },
+      "abort": {
+        "no_plants_left": "Every plant of this account is already configured.",
+        "demo_not_supported": "Demo entries carry their single simulated plant; there is nothing to add."
+      },
+      "error": {
+        "no_plants_selected": "Select a plant.",
+        "cannot_connect": "Could not reach Felicity Cloud. The existing plants stay untouched.",
+        "invalid_auth": "The credentials of this entry were rejected. Reauthenticate the integration and try again.",
+        "no_data": "The account returned no plants.",
+        "api_error": "Felicity Cloud returned an unexpected API error.",
+        "unknown": "Unexpected error. Check the Home Assistant log for details."
+      }
+    }
+  },
+  "issues": {
+    "unknown_device_family": {
+      "title": "Controls unavailable for this inverter model",
+      "description": "The model **{model}** (serial {device_sn}) has no confirmed operating-mode labels, so the mode select is not created. The other settings remain available. Please report the model and serial in a GitHub issue so a device family profile can be added."
+    }
+  }
+}

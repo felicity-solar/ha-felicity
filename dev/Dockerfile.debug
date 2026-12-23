@@ -1,0 +1,5 @@
+# Debug image for Home Assistant: official image plus debugpy.
+# The official image runs as root and has no "homeassistant" user; do not add USER.
+FROM ghcr.io/home-assistant/home-assistant:stable
+
+RUN pip3 install --no-cache-dir debugpy

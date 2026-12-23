@@ -1,0 +1,104 @@
+##
+## Felicity Energy — Dashboard Template
+##
+## Replace SLUG with the slug of your config entry title.
+## HA derives the slug by lower-casing the title and replacing spaces and
+## special characters with underscores, then strips leading "felicity_".
+##
+## Example titles and their entity-ID prefixes:
+##   "Felicity SN1014963889"  →  sensor.felicity_sn1014963889_*
+##   "Felicity Energy (Demo)" →  sensor.felicity_energy_demo_*
+##
+## Steps:
+##   1. Settings → Dashboards → Add dashboard → Raw configuration editor
+##   2. Paste this file, replace SLUG everywhere with your prefix.
+##   3. Save.
+##
+## Required: lovelace-power-flow-card-plus OR the built-in
+## "Energy" dashboard card type (power-flow-card).
+## The energy sensors must have produced at least one Statistics record
+## (wait ~5 min after first poll) before the statistics-graph cards work.
+##
+
+title: Felicity Energy – SLUG
+views:
+  - title: Übersicht
+    icon: mdi:solar-power-variant
+    cards:
+
+      ## ── 1. Power flow ──────────────────────────────────────────────────
+      - type: custom:power-flow-card-plus
+        title: Energieverteilung
+        entities:
+          grid:
+            entity: sensor.SLUG_grid_power
+            invert_state: false        # positive = import, negative = export
+          solar:
+            entity: sensor.SLUG_solar_generation_power
+          battery:
+            entity: sensor.SLUG_battery_power
+            state_of_charge: sensor.SLUG_battery_soc
+            invert_state: false        # positive = charging, negative = discharging
+          home:
+            secondary_info:
+              entity: sensor.SLUG_solar_generation_power
+
+      ## ── 2. Totals table ────────────────────────────────────────────────
+      - type: entities
+        title: Summen (kWh, kumuliert seit Integration-Setup)
+        entities:
+          - entity: sensor.SLUG_solar_energy
+            name: Solar PV
+          - entity: sensor.SLUG_grid_import_energy
+            name: Netzbezug
+          - entity: sensor.SLUG_grid_export_energy
+            name: Netzeinspeisung
+          - entity: sensor.SLUG_battery_charge_energy
+            name: Batterie laden
+          - entity: sensor.SLUG_battery_discharge_energy
+            name: Batterie entladen
+
+      ## ── 3. Power sources – area chart ─────────────────────────────────
+      - type: statistics-graph
+        title: Stromquellen (Leistung)
+        period: 5minute
+        stat_types:
+          - mean
+        chart_type: line
+        entities:
+          - entity: sensor.SLUG_solar_generation_power
+            name: Solar PV
+          - entity: sensor.SLUG_battery_power
+            name: Batterie (+ laden / − entladen)
+          - entity: sensor.SLUG_grid_power
+            name: Netz (+ Bezug / − Einspeisung)
+
+      ## ── 4. Energy totals – bar chart ───────────────────────────────────
+      - type: statistics-graph
+        title: Strom (Tagesmengen)
+        period: day
+        stat_types:
+          - change
+        chart_type: bar
+        entities:
+          - entity: sensor.SLUG_solar_energy
+            name: Solar PV
+          - entity: sensor.SLUG_battery_charge_energy
+            name: Batterie geladen
+          - entity: sensor.SLUG_battery_discharge_energy
+            name: Batterie entladen
+          - entity: sensor.SLUG_grid_import_energy
+            name: Netzbezug
+          - entity: sensor.SLUG_grid_export_energy
+            name: Netzeinspeisung
+
+      ## ── 5. Battery SoC sparkline ───────────────────────────────────────
+      - type: statistics-graph
+        title: Batterieladezustand
+        period: 5minute
+        stat_types:
+          - mean
+        chart_type: line
+        entities:
+          - entity: sensor.SLUG_battery_soc
+            name: SoC (%)

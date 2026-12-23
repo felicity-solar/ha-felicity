@@ -1,0 +1,93 @@
+##
+## Felicity Energy — Demo Dashboard
+##
+## Ready to use with the "Felicity Energy (Demo)" config entry.
+##
+## Entity-ID prefix: sensor.felicity_energy_demo_
+##
+## To use: Settings → Dashboards → Add dashboard → Raw configuration editor,
+## paste this file and save.
+##
+
+title: Felicity Energy – Demo
+views:
+  - title: Übersicht
+    icon: mdi:solar-power-variant
+    cards:
+
+      ## ── 1. Power flow ──────────────────────────────────────────────────
+      - type: custom:power-flow-card-plus
+        title: Energieverteilung
+        entities:
+          grid:
+            entity: sensor.felicity_energy_demo_grid_power
+            invert_state: false
+          solar:
+            entity: sensor.felicity_energy_demo_solar_generation_power
+          battery:
+            entity: sensor.felicity_energy_demo_battery_power
+            state_of_charge: sensor.felicity_energy_demo_battery_soc
+            invert_state: false
+          home:
+            secondary_info:
+              entity: sensor.felicity_energy_demo_solar_generation_power
+
+      ## ── 2. Totals table ────────────────────────────────────────────────
+      - type: entities
+        title: Summen (kWh, kumuliert seit Integration-Setup)
+        entities:
+          - entity: sensor.felicity_energy_demo_solar_energy
+            name: Solar PV
+          - entity: sensor.felicity_energy_demo_grid_import_energy
+            name: Netzbezug
+          - entity: sensor.felicity_energy_demo_grid_export_energy
+            name: Netzeinspeisung
+          - entity: sensor.felicity_energy_demo_battery_charge_energy
+            name: Batterie laden
+          - entity: sensor.felicity_energy_demo_battery_discharge_energy
+            name: Batterie entladen
+
+      ## ── 3. Power sources – area chart ─────────────────────────────────
+      - type: statistics-graph
+        title: Stromquellen (Leistung)
+        period: 5minute
+        stat_types:
+          - mean
+        chart_type: line
+        entities:
+          - entity: sensor.felicity_energy_demo_solar_generation_power
+            name: Solar PV
+          - entity: sensor.felicity_energy_demo_battery_power
+            name: Batterie (+ laden / − entladen)
+          - entity: sensor.felicity_energy_demo_grid_power
+            name: Netz (+ Bezug / − Einspeisung)
+
+      ## ── 4. Energy totals – bar chart ───────────────────────────────────
+      - type: statistics-graph
+        title: Strom (Tagesmengen)
+        period: day
+        stat_types:
+          - change
+        chart_type: bar
+        entities:
+          - entity: sensor.felicity_energy_demo_solar_energy
+            name: Solar PV
+          - entity: sensor.felicity_energy_demo_battery_charge_energy
+            name: Batterie geladen
+          - entity: sensor.felicity_energy_demo_battery_discharge_energy
+            name: Batterie entladen
+          - entity: sensor.felicity_energy_demo_grid_import_energy
+            name: Netzbezug
+          - entity: sensor.felicity_energy_demo_grid_export_energy
+            name: Netzeinspeisung
+
+      ## ── 5. Battery SoC sparkline ───────────────────────────────────────
+      - type: statistics-graph
+        title: Batterieladezustand
+        period: 5minute
+        stat_types:
+          - mean
+        chart_type: line
+        entities:
+          - entity: sensor.felicity_energy_demo_battery_soc
+            name: SoC (%)

@@ -1,0 +1,45 @@
+# Home Assistant debug environment for the felicity_energy integration.
+#
+# Usage (from the repository root):
+#   docker compose -f dev/docker-compose.debug.yml up -d --build
+#   docker compose -f dev/docker-compose.debug.yml logs -f ha
+#   docker compose -f dev/docker-compose.debug.yml down
+#
+# The container starts with debugpy and waits for a debugger client
+# (--wait-for-client). In CodeBuddy / VS Code select "Attach to HA (Docker)"
+# in the Run and Debug panel and press F5.
+#
+# Ports: 8123 = HA web UI, 5678 = debugpy (mapped to 127.0.0.1 on the host).
+# Only one HA instance can use 8123/5678 at a time; stop other debug
+# containers before starting this one.
+
+services:
+  ha:
+    build:
+      context: .
+      dockerfile: Dockerfile.debug
+    image: ha-felicity-dev-debug
+    container_name: ha-felicity-dev-debug
+    restart: unless-stopped
+    ports:
+      - "8123:8123"
+      - "5678:5678"
+    environment:
+      TZ: Asia/Shanghai
+      PYDEVD_DISABLE_FILE_VALIDATION: "1"
+    volumes:
+      - ./config:/config
+      - ../custom_components/felicity_energy:/config/custom_components/felicity_energy
+    # Replace the s6-overlay entrypoint so debugpy is PID 1 and wraps HA.
+    entrypoint: ["/usr/local/bin/python3"]
+    command:
+      - -Xfrozen_modules=off
+      - -m
+      - debugpy
+      - --listen
+      - 0.0.0.0:5678
+      - --wait-for-client
+      - -m
+      - homeassistant
+      - -c
+      - /config

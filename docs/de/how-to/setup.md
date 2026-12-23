@@ -1,0 +1,115 @@
+# Installation & Setup
+
+## Voraussetzungen
+
+- Home Assistant 2025.1 oder neuer
+- Zugang zur Felicity Cloud (`shine.felicitysolar.com`)
+
+---
+
+## Installation
+
+### Manuell (empfohlen)
+
+1. Release-ZIP `felicity_energy.zip` von
+   [Releases](https://github.com/felicity-solar/ha-felicity/releases) herunterladen.
+2. ZIP entpacken, so dass dieser Pfad entsteht:
+
+   ```
+   <HA-Konfiguration>/custom_components/felicity_energy/manifest.json
+   ```
+
+3. Home Assistant neu starten.
+4. **Einstellungen → Geräte & Dienste → Integration hinzufügen → „Felicity Energy“**.
+
+<!-- screenshot: integration search -->
+
+---
+
+## Einrichtung
+
+### Welches Passwort wird gebraucht?
+
+Die Integration meldet sich mit dem **Open-API-Passwort** an, nicht mit dem
+FSolar-App-Passwort. Felicity gibt es pro Konto frei, nach einem
+Freigabeschritt:
+
+1. Bei Felicity (Support oder Installateur) den **Open-API-Zugang** für das
+   Konto beantragen. Endkunden können das nicht selbst im Portal einstellen.
+2. Felicity gibt das Konto frei und teilt dem Antragsteller das
+   **Open-API-Passwort** mit. Es ist ein anderer Wert als das FSolar-App-Passwort.
+3. E-Mail-Adresse des Kontos und dieses Passwort in Home Assistant eintragen.
+
+Das App-Passwort funktioniert weiterhin für die FSolar-App und das Web-Portal,
+die API lehnt es aber ab (`Code 1002006`). Während der Testphase von Felicity
+lässt sich das Passwort anfordern, indem man die Konto-Adresse an den Support
+schickt.
+
+### Mit E-Mail und Passwort anmelden
+
+1. Integration hinzufügen.
+2. **Ein Dialog sammelt alles**:
+   - **Server**: den Felicity-Cloud-Knoten wählen, auf dem das Konto registriert
+     ist — **International** (Standard) oder **Europe**. Maßgeblich ist das
+     Konto, nicht der Standort der Home-Assistant-Instanz: Konten aus dem
+     europäischen Portal liegen auf dem Europe-Knoten. Ein falscher Knoten
+     falscher Knoten erscheint als „diese Client-Generation wurde abgelehnt"
+     (`server_upgrade_required`), nicht als falsches Passwort.
+   - **Anmeldeverfahren**: Anmeldung mit E-Mail/Passwort oder Demo-Modus.
+   - **E-Mail-Adresse** und **Open-API-Passwort** des Felicity-Cloud-Kontos
+     (nur für die Anmeldung nötig, im Demo-Modus bleiben sie leer). Siehe
+     [Welches Passwort wird gebraucht?](#welches-passwort-wird-gebraucht).
+
+   → **Bestätigen**.
+3. **Anlagen wählen** — nur wenn das Konto mehr als eine Anlage hat. Bei genau
+   einer Anlage übernimmt die Integration sie automatisch. Ein Config Entry
+   steht für das Konto, je Anlage entsteht ein Subentry; eine Anlage ohne
+   erkennbaren Master oder eigenständigen Wechselrichter wird nicht angeboten.
+   Hat das Konto gar keine solche Anlage, sagt der Flow das und bricht ab.
+4. Danach zeigt Home Assistant den eigenen Dialog **„Benennen und zuordnen“**:
+   Gerät benennen und optional einen Bereich wählen. Der Dialog gehört zu Home
+   Assistant, nicht zur Integration — die Integration erhebt nur die Zugangsdaten.
+   Weitere Anlagen lassen sich später unter **Einstellungen → Geräte & Dienste →
+   Felicity Energy** über **Anlage hinzufügen** ergänzen (der +-Button neben
+   **Gerät hinzufügen**).
+
+<!-- screenshot: login form -->
+<!-- screenshot: HA-Dialog "Benennen und zuordnen" -->
+
+> **Passwortbehandlung:** Das Passwort wird einmalig für die Anmeldung genutzt
+> und über TLS übertragen; zusätzlich wird es mit dem öffentlichen Schlüssel von
+> Felicity RSA-verschlüsselt, bevor es Home Assistant verlässt.
+> Gespeichert werden nur Access- und Refresh-Token
+> im Config Entry.
+
+> **Knoten-Hosts:** International nutzt `shine-api.felicitysolar.com` und
+> `open-api.felicitysolar.com`, Europe nutzt `shine-api-eu.felicitysolar.com`
+> und `open-api-eu.felicitysolar.com`. Der Knoten ist pro Eintrag fest; zum
+> Wechseln den Eintrag löschen und das Konto neu hinzufügen.
+
+### Wenn die Anmeldung abgelehnt wird
+
+„Die Zugangsdaten wurden abgelehnt“ (`invalid_auth`) kommt von der Felicity
+Cloud selbst: unbekannte E-Mail-Adresse, falsches Passwort, ein nach mehreren
+Fehlversuchen gesperrtes Konto oder ein Konto auf dem anderen Knoten. Die
+einzeilige Warnung im Home-Assistant-Protokoll nennt die Antwort der Cloud, z. B.
+`Felicity Cloud rejected the login (code=1002006, message=Wrong password)`.
+Antwortet die Cloud mit einem anderen Fehler (`api_error`), betrifft er nicht
+die Eingabe — dann Protokoll und Integrationsversion prüfen.
+
+### Demo-Modus
+
+1. Integration hinzufügen.
+2. **„Demo-Modus (simulierte Werte, keine Zugangsdaten)“** wählen → **OK**.
+
+Zehn Sensoren mit simulierten Werten entstehen sofort.
+
+<!-- screenshot: auth mode selection -->
+
+---
+
+## Nach der Einrichtung
+
+- Zehn Sensoren sind sofort verfügbar.
+- Ein Dashboard erscheint automatisch in der Sidebar (standardmäßig aktiv, in den Optionen abschaltbar).
+- Die Sensoren können im [Energie-Dashboard](../energy-dashboard.md) verwendet werden.

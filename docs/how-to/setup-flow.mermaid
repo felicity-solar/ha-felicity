@@ -1,0 +1,28 @@
+```mermaid
+flowchart TD
+    A[Start: Settings → Devices & Services → Add Integration] --> B[Search & select "Felicity Energy"]
+    B --> C[One dialog: server, authentication method, e-mail & password]
+    C -->|Demo mode| E[Create demo entry with simulated values]
+    C -->|Sign in| F{Credentials valid?}
+    F -->|No| G[Show error: invalid_auth / cannot_connect / no_data / api_error / server_upgrade_required]
+    G --> C
+    F -->|Yes| H[Store tokens; list the plants of the account]
+    H --> I{How many plants?}
+    I -->|none| J[Abort: no devices found]
+    I -->|exactly one| S[Plant selected automatically]
+    I -->|two or more| K[Select plants]
+    S --> M[Integration created, sensors available]
+    K --> M
+    E --> M
+    M --> Q[Home Assistant asks for name & area in its own dialog]
+    M --> R[Per-plant dashboards appear in the sidebar]
+    Q --> P[Use sensors in Energy Dashboard]
+    R --> P
+
+    style A fill:#e1f5fe
+    style M fill:#c8e6c9
+    style R fill:#c8e6c9
+    style P fill:#c8e6c9
+    style G fill:#ffcdd2
+    style J fill:#ffcdd2
+```

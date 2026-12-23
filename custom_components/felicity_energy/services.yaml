@@ -1,0 +1,22 @@
+set_settings:
+  name: Set device settings
+  description: Write changed Felicity device settings in one request.
+  fields:
+    entry_id:
+      name: Config entry
+      description: The Felicity Energy config entry.
+      required: true
+      selector:
+        text:
+    plant_id:
+      name: Plant
+      description: The plant id of the subentry.
+      required: true
+      selector:
+        text:
+    settings:
+      name: Settings
+      description: Mapping of setting keys to new values (operated_mode, grid_auto_start_charge_soc, …).
+      required: true
+      selector:
+        object:

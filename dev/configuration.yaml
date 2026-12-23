@@ -1,0 +1,17 @@
+# Home Assistant configuration for local debugging.
+# Copy to dev/config/configuration.yaml (the compose file mounts ./config).
+#
+# Do not add an `http:` block: Home Assistant 2026.8+ rejects YAML http
+# settings and enters recovery mode. The container listens on 8123 by default.
+
+default_config:
+
+logger:
+  default: info
+  logs:
+    custom_components.felicity_energy: debug
+    # The dev container may have no outbound internet; the alert feed poll
+    # only produces noise in the log and is not needed for integration work.
+    homeassistant.components.homeassistant_alerts: critical
+
+frontend:

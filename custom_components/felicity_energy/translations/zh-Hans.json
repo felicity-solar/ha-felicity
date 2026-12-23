@@ -1,0 +1,259 @@
+{
+  "title": "Felicity Energy",
+  "config": {
+    "step": {
+      "user": {
+        "title": "Felicity Energy",
+        "description": "登录需要使用 Felicity 为该账号开通的 Open API 密码，FSolar App 的密码无效。",
+        "data": {
+          "server": "服务器节点",
+          "auth_mode": "认证方式",
+          "username": "邮箱地址",
+          "password": "Open API 密码"
+        }
+      },
+      "login": {
+        "title": "登录 Felicity 云平台",
+        "description": "请输入 Felicity 为该账号开通的 Open API 密码。",
+        "data": {
+          "username": "邮箱地址",
+          "password": "Open API 密码"
+        }
+      },
+      "reauth_confirm": {
+        "title": "更新 Felicity Energy 凭据",
+        "description": "模式 **{mode}** 保存的凭据已失效。请点击提交以更新。"
+      },
+      "plants": {
+        "title": "选择电站",
+        "description": "选择此账号要读取的电站。每个电站会成为独立的能源系统；不会自动连接任何设备。",
+        "data": {
+          "plants": "电站"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "无法连接 Felicity 云平台或令牌服务。",
+      "invalid_auth": "凭据被拒绝。",
+      "no_data": "认证成功，但账号未返回实时数据。",
+      "api_error": "Felicity 云平台返回了意外的 API 错误。",
+      "server_upgrade_required": "Felicity 云平台拒绝了当前客户端版本（代码 1006062）。请确认所选服务器与账号一致（国际站或欧洲站），并把集成更新到最新版本。",
+      "unknown": "意外错误，请查看 Home Assistant 日志。",
+      "no_plants_selected": "请至少选择一个电站。",
+      "required": "此项为必填。"
+    },
+    "abort": {
+      "already_configured": "该 Felicity 账号已添加。请前往 设置 → 设备与服务 → Felicity Energy，点击“添加电站”（“添加设备”旁的 + 按钮）添加更多电站。",
+      "reauth_not_supported": "此条目无法重新认证。",
+      "reauth_successful": "凭据已成功更新。",
+      "reconfigure_successful": "凭据已成功更新。",
+      "reconfigure_not_supported": "此条目无法重新配置。",
+      "account_change_not_supported": "此集成已为另一个账号设置。重新配置会保留现有账号；如需其他账号请新增一个集成。",
+      "no_devices": "账号中没有独立逆变器或主机，无法连接。",
+      "no_plants": "该账号下没有找到设备。请在 Felicity App 中添加电站（需要主设备或独立逆变器）后重试。"
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Felicity Energy 选项",
+        "description": "不建议将轮询间隔设为 60 秒以下，因为 Felicity 云平台实时数据更新较慢，并会限制频繁请求。",
+        "data": {
+          "scan_interval": "轮询间隔",
+          "grid_power_sign": "电网功率符号约定",
+          "create_dashboard": "在侧边栏为此账号创建仪表板",
+          "enable_controls": "启用控制（向逆变器写入设置）"
+        }
+      }
+    }
+  },
+  "selector": {
+    "auth_mode": {
+      "options": {
+        "login": "使用邮箱和密码登录",
+        "demo": "演示模式（模拟数据，无需账号）"
+      }
+    },
+    "grid_power_sign": {
+      "options": {
+        "positive_import": "正值 = 电网输入",
+        "positive_export": "正值 = 电网输出"
+      }
+    },
+    "server": {
+      "options": {
+        "international": "国际站",
+        "europe": "欧洲站"
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "solar_generation_power": {
+        "name": "光伏发电功率"
+      },
+      "battery_soc": {
+        "name": "电池电量"
+      },
+      "battery_power": {
+        "name": "电池充放电功率"
+      },
+      "grid_power": {
+        "name": "电网输入/输出功率"
+      },
+      "home_power": {
+        "name": "家庭负载"
+      },
+      "solar_energy": {
+        "name": "光伏发电量"
+      },
+      "grid_import_energy": {
+        "name": "电网输入电量"
+      },
+      "grid_export_energy": {
+        "name": "电网输出电量"
+      },
+      "battery_charge_energy": {
+        "name": "电池充电量"
+      },
+      "battery_discharge_energy": {
+        "name": "电池放电量"
+      },
+      "home_energy": {
+        "name": "家庭用电量"
+      },
+      "collector_sn": {
+        "name": "采集器序列号"
+      },
+      "last_fault": {
+        "name": "最近故障"
+      },
+      "device_status": {
+        "name": "设备状态"
+      },
+      "device_model": {
+        "name": "设备型号"
+      },
+      "operated_mode": {
+        "name": "运行模式（设置）"
+      },
+      "grid_auto_start_charge_soc": {
+        "name": "电网充电开始电量"
+      },
+      "grid_auto_exit_charge_soc": {
+        "name": "电网充电结束电量"
+      },
+      "gen_auto_start_charge_soc": {
+        "name": "发电机充电开始电量"
+      },
+      "gen_auto_exit_charge_soc": {
+        "name": "发电机充电结束电量"
+      },
+      "battery_max_charged_current": {
+        "name": "电池最大充电电流"
+      },
+      "battery_max_discharge_current": {
+        "name": "电池最大放电电流"
+      },
+      "heat_sink_temp": {
+        "name": "散热器温度"
+      },
+      "ambient_temp": {
+        "name": "环境温度"
+      },
+      "firmware_version": {
+        "name": "固件版本"
+      },
+      "rated_power": {
+        "name": "额定功率"
+      },
+      "plant_solar_power": {
+        "name": "电站光伏功率"
+      },
+      "plant_grid_power": {
+        "name": "电站电网功率"
+      },
+      "plant_battery_power": {
+        "name": "电站电池功率"
+      },
+      "plant_home_power": {
+        "name": "电站负载"
+      },
+      "plant_battery_soc": {
+        "name": "电站电池电量"
+      }
+    },
+    "binary_sensor": {
+      "problem": {
+        "name": "故障"
+      }
+    },
+    "select": {
+      "operated_mode": {
+        "name": "运行模式",
+        "state": {
+          "Selling First": "Selling First",
+          "Zero Export To Grid Port": "Zero Export To Grid Port",
+          "Zero Export To CT": "Zero Export To CT",
+          "Selling First To CT": "Selling First To CT"
+        }
+      }
+    },
+    "number": {
+      "grid_auto_start_charge_soc": {
+        "name": "电网充电开始电量"
+      },
+      "grid_auto_exit_charge_soc": {
+        "name": "电网充电结束电量"
+      },
+      "gen_auto_start_charge_soc": {
+        "name": "发电机开始电量"
+      },
+      "gen_auto_exit_charge_soc": {
+        "name": "发电机结束电量"
+      },
+      "battery_max_charged_current": {
+        "name": "最大充电电流"
+      },
+      "battery_max_discharge_current": {
+        "name": "最大放电电流"
+      }
+    }
+  },
+  "config_subentries": {
+    "plant": {
+      "entry_type": "电站",
+      "initiate_flow": {
+        "user": "添加电站",
+        "reconfigure": "重新配置电站"
+      },
+      "step": {
+        "user": {
+          "title": "添加电站",
+          "description": "选择此账号的另一个电站。",
+          "data": {
+            "plants": "电站"
+          }
+        }
+      },
+      "abort": {
+        "no_plants_left": "此账号的所有电站都已配置。",
+        "demo_not_supported": "演示模式只有一个模拟电站，无需添加。"
+      },
+      "error": {
+        "no_plants_selected": "请选择一个电站。",
+        "cannot_connect": "无法连接 Felicity 云平台，现有电站不受影响。",
+        "invalid_auth": "该配置的账号凭据被拒绝，请重新认证后再试。",
+        "no_data": "该账号没有返回电站。",
+        "api_error": "Felicity 云平台返回了意外的 API 错误。",
+        "unknown": "意外错误，详情见 Home Assistant 日志。"
+      }
+    }
+  },
+  "issues": {
+    "unknown_device_family": {
+      "title": "此逆变器型号暂不支持控制",
+      "description": "型号 **{model}**（序列号 {device_sn}）尚无已确认的运行模式标签，因此未创建模式选择器。其他设置仍可用。请在 GitHub Issue 中报告型号和序列号，以便添加设备系列配置。"
+    }
+  }
+}

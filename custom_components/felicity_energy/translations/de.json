@@ -1,0 +1,259 @@
+{
+  "title": "Felicity Energy",
+  "config": {
+    "step": {
+      "user": {
+        "title": "Felicity Energy",
+        "description": "Die Anmeldung braucht das Open-API-Passwort, das Felicity für dieses Konto freigibt — das FSolar-App-Passwort funktioniert nicht.",
+        "data": {
+          "server": "Server",
+          "auth_mode": "Anmeldeverfahren",
+          "username": "E-Mail-Adresse",
+          "password": "Open-API-Passwort"
+        }
+      },
+      "login": {
+        "title": "Bei Felicity Cloud anmelden",
+        "description": "Gib das Open-API-Passwort ein, das Felicity für dieses Konto freigegeben hat.",
+        "data": {
+          "username": "E-Mail-Adresse",
+          "password": "Open-API-Passwort"
+        }
+      },
+      "reauth_confirm": {
+        "title": "Zugangsdaten von Felicity Energy erneuern",
+        "description": "Die gespeicherten Zugangsdaten für den Modus **{mode}** sind nicht mehr gültig. Bestätige, um sie zu erneuern."
+      },
+      "plants": {
+        "title": "Anlagen wählen",
+        "description": "Wähle die Anlagen, die dieses Konto lesen soll. Jede Anlage wird ein eigenes Energiesystem; nichts wird automatisch verbunden.",
+        "data": {
+          "plants": "Anlagen"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Felicity Cloud oder der Token-Endpunkt ist nicht erreichbar.",
+      "invalid_auth": "Die Zugangsdaten wurden abgelehnt.",
+      "no_data": "Die Anmeldung war erfolgreich, aber das Konto liefert keine Live-Messwerte.",
+      "api_error": "Felicity Cloud hat einen unerwarteten API-Fehler zurückgegeben.",
+      "server_upgrade_required": "Die Felicity Cloud hat diese Client-Generation abgelehnt (Code 1006062). Prüfe, ob der gewählte Server zum Konto passt (International oder Europe), und aktualisiere die Integration auf die aktuelle Version.",
+      "unknown": "Unerwarteter Fehler. Details stehen im Home-Assistant-Protokoll.",
+      "no_plants_selected": "Wähle mindestens eine Anlage.",
+      "required": "Dieses Feld ist erforderlich."
+    },
+    "abort": {
+      "already_configured": "Dieses Felicity-Konto ist bereits eingerichtet. Öffne Einstellungen → Geräte & Dienste → Felicity Energy und füge weitere Anlagen über „Anlage hinzufügen“ hinzu (der +-Button neben „Gerät hinzufügen“).",
+      "reauth_not_supported": "Dieser Eintrag kann nicht erneut authentifiziert werden.",
+      "reauth_successful": "Die Zugangsdaten wurden erfolgreich aktualisiert.",
+      "reconfigure_successful": "Die Zugangsdaten wurden erfolgreich aktualisiert.",
+      "reconfigure_not_supported": "Dieser Eintrag kann nicht neu konfiguriert werden.",
+      "account_change_not_supported": "Diese Integration ist bereits für ein anderes Konto eingerichtet. „Neu konfigurieren“ behält das bestehende Konto; für ein anderes Konto eine neue Integration anlegen.",
+      "no_devices": "Das Konto enthält keinen eigenständigen Wechselrichter und keinen Master. Es gibt also kein Gerät, das verbunden werden könnte.",
+      "no_plants": "Für dieses Konto wurde kein Gerät gefunden. Lege in der Felicity-App eine Anlage an (mit Master oder eigenständigem Wechselrichter) und versuche es erneut."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Optionen für Felicity Energy",
+        "description": "Ein Abfrageintervall unter 60 Sekunden wird nicht empfohlen, da die Felicity Cloud Live-Werte langsam aktualisiert und häufige Anfragen begrenzt.",
+        "data": {
+          "scan_interval": "Abfrageintervall",
+          "grid_power_sign": "Vorzeichen des Netzbezugs",
+          "create_dashboard": "Dashboard in der Sidebar für dieses Konto erstellen",
+          "enable_controls": "Steuerung aktivieren (Einstellungen auf den Wechselrichter schreiben)"
+        }
+      }
+    }
+  },
+  "selector": {
+    "auth_mode": {
+      "options": {
+        "login": "Mit E-Mail und Passwort anmelden",
+        "demo": "Demo-Modus (simulierte Werte, keine Zugangsdaten)"
+      }
+    },
+    "grid_power_sign": {
+      "options": {
+        "positive_import": "Positiver Wert = Netzbezug",
+        "positive_export": "Positiver Wert = Netzeinspeisung"
+      }
+    },
+    "server": {
+      "options": {
+        "international": "International",
+        "europe": "Europe"
+      }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "solar_generation_power": {
+        "name": "Solarerzeugungsleistung"
+      },
+      "battery_soc": {
+        "name": "Batterieladezustand"
+      },
+      "battery_power": {
+        "name": "Batterielade-/Entladeleistung"
+      },
+      "grid_power": {
+        "name": "Netzbezug/-einspeisung"
+      },
+      "home_power": {
+        "name": "Hauslast"
+      },
+      "solar_energy": {
+        "name": "Solarenergie"
+      },
+      "grid_import_energy": {
+        "name": "Netzbezug Energie"
+      },
+      "grid_export_energy": {
+        "name": "Netzeinspeisung Energie"
+      },
+      "battery_charge_energy": {
+        "name": "Batterieladung Energie"
+      },
+      "battery_discharge_energy": {
+        "name": "Batterieentladung Energie"
+      },
+      "home_energy": {
+        "name": "Hausverbrauch (kumuliert)"
+      },
+      "collector_sn": {
+        "name": "Collector-Seriennummer"
+      },
+      "last_fault": {
+        "name": "Letzte Störung"
+      },
+      "device_status": {
+        "name": "Gerätestatus"
+      },
+      "device_model": {
+        "name": "Gerätemodell"
+      },
+      "operated_mode": {
+        "name": "Betriebsmodus (Einstellung)"
+      },
+      "grid_auto_start_charge_soc": {
+        "name": "Netz-Ladestart-SOC"
+      },
+      "grid_auto_exit_charge_soc": {
+        "name": "Netz-Ladeende-SOC"
+      },
+      "gen_auto_start_charge_soc": {
+        "name": "Generator-Ladestart-SOC"
+      },
+      "gen_auto_exit_charge_soc": {
+        "name": "Generator-Ladeende-SOC"
+      },
+      "battery_max_charged_current": {
+        "name": "Max. Batterieladestrom"
+      },
+      "battery_max_discharge_current": {
+        "name": "Max. Batterieentladestrom"
+      },
+      "heat_sink_temp": {
+        "name": "Kühlkörpertemperatur"
+      },
+      "ambient_temp": {
+        "name": "Umgebungstemperatur"
+      },
+      "firmware_version": {
+        "name": "Firmware-Version"
+      },
+      "rated_power": {
+        "name": "Nennleistung"
+      },
+      "plant_solar_power": {
+        "name": "Anlage Solarleistung"
+      },
+      "plant_grid_power": {
+        "name": "Anlage Netzleistung"
+      },
+      "plant_battery_power": {
+        "name": "Anlage Batterieleistung"
+      },
+      "plant_home_power": {
+        "name": "Anlage Hauslast"
+      },
+      "plant_battery_soc": {
+        "name": "Anlage Batterieladestand"
+      }
+    },
+    "binary_sensor": {
+      "problem": {
+        "name": "Störung"
+      }
+    },
+    "select": {
+      "operated_mode": {
+        "name": "Betriebsmodus",
+        "state": {
+          "Selling First": "Einspeisung zuerst",
+          "Zero Export To Grid Port": "Keine Einspeisung (Netzanschluss)",
+          "Zero Export To CT": "Keine Einspeisung (CT)",
+          "Selling First To CT": "Einspeisung zuerst (CT)"
+        }
+      }
+    },
+    "number": {
+      "grid_auto_start_charge_soc": {
+        "name": "Netzladung Start-SoC"
+      },
+      "grid_auto_exit_charge_soc": {
+        "name": "Netzladung Stopp-SoC"
+      },
+      "gen_auto_start_charge_soc": {
+        "name": "Generator Start-SoC"
+      },
+      "gen_auto_exit_charge_soc": {
+        "name": "Generator Stopp-SoC"
+      },
+      "battery_max_charged_current": {
+        "name": "Maximaler Ladestrom"
+      },
+      "battery_max_discharge_current": {
+        "name": "Maximaler Entladestrom"
+      }
+    }
+  },
+  "config_subentries": {
+    "plant": {
+      "entry_type": "Anlage",
+      "initiate_flow": {
+        "user": "Anlage hinzufügen",
+        "reconfigure": "Anlage neu konfigurieren"
+      },
+      "step": {
+        "user": {
+          "title": "Anlage hinzufügen",
+          "description": "Wähle eine weitere Anlage dieses Kontos.",
+          "data": {
+            "plants": "Anlage"
+          }
+        }
+      },
+      "abort": {
+        "no_plants_left": "Alle Anlagen dieses Kontos sind bereits eingerichtet.",
+        "demo_not_supported": "Demo-Einträge enthalten ihre eine simulierte Anlage; es gibt nichts hinzuzufügen."
+      },
+      "error": {
+        "no_plants_selected": "Wähle eine Anlage.",
+        "cannot_connect": "Felicity Cloud ist nicht erreichbar. Die vorhandenen Anlagen bleiben unberührt.",
+        "invalid_auth": "Die Zugangsdaten dieses Eintrags wurden abgelehnt. Integration neu authentifizieren und erneut versuchen.",
+        "no_data": "Das Konto hat keine Anlagen geliefert.",
+        "api_error": "Felicity Cloud hat einen unerwarteten API-Fehler gemeldet.",
+        "unknown": "Unerwarteter Fehler. Details stehen im Home-Assistant-Protokoll."
+      }
+    }
+  },
+  "issues": {
+    "unknown_device_family": {
+      "title": "Steuerung für dieses Wechselrichter-Modell nicht verfügbar",
+      "description": "Für das Modell **{model}** (Seriennummer {device_sn}) sind die Betriebsmodus-Bezeichnungen nicht bestätigt; deshalb wird die Modus-Auswahl nicht angelegt. Die übrigen Einstellungen bleiben verfügbar. Bitte Modell und Seriennummer in einem GitHub-Issue melden, damit ein Geräteprofil ergänzt wird."
+    }
+  }
+}

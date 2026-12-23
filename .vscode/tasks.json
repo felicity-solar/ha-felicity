@@ -1,0 +1,30 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "HA: docker up (debug)",
+      "type": "shell",
+      "command": "docker compose -f dev/docker-compose.debug.yml up -d --build",
+      "problemMatcher": []
+    },
+    {
+      "label": "HA: docker down (debug)",
+      "type": "shell",
+      "command": "docker compose -f dev/docker-compose.debug.yml down",
+      "problemMatcher": []
+    },
+    {
+      "label": "HA: docker restart (debug)",
+      "type": "shell",
+      "command": "docker compose -f dev/docker-compose.debug.yml restart ha",
+      "problemMatcher": []
+    },
+    {
+      "label": "HA: docker logs (debug)",
+      "type": "shell",
+      "command": "docker compose -f dev/docker-compose.debug.yml logs -f ha",
+      "isBackground": true,
+      "problemMatcher": []
+    }
+  ]
+}

@@ -1,0 +1,91 @@
+site_name: Felicity Energy
+site_description: Home Assistant integration for Felicity Solar inverters (EN/DE)
+# requires: mkdocs-material mkdocs-static-i18n (v2)
+site_url: https://felicity-solar.github.io/ha-felicity/
+repo_url: https://github.com/felicity-solar/ha-felicity
+repo_name: felicity-solar/ha-felicity
+edit_uri: edit/main/
+
+exclude_docs: |
+  superpowers/
+
+theme:
+  name: material
+  language: en
+  palette:
+    - scheme: default
+      primary: deep orange
+      accent: amber
+      toggle:
+        icon: material/brightness-7
+        name: Dark mode
+    - scheme: slate
+      primary: deep orange
+      accent: amber
+      toggle:
+        icon: material/brightness-4
+        name: Light mode
+  features:
+    - navigation.sections
+    - navigation.top
+    - search.highlight
+    - content.action.edit
+
+extra:
+  alternate:
+    - name: English
+      link: /
+      lang: en
+    - name: Deutsch
+      link: /de/
+      lang: de
+
+nav:
+  - Overview: index.md
+  - How-To:
+    - Installation & Setup: how-to/setup.md
+    - Dashboard: how-to/dashboard.md
+    - Options: how-to/options.md
+    - Controls: how-to/controls.md
+    - Multiple Accounts: how-to/multi-account.md
+    - Reauth after Token Expiry: how-to/reauth.md
+  - Energy Dashboard: energy-dashboard.md
+  - Reference:
+    - Sensors: reference/sensors.md
+    - API Endpoints: reference/api-endpoints.md
+    - Error Behaviour: reference/errors.md
+
+markdown_extensions:
+  - admonition
+  - tables
+  - toc:
+      permalink: true
+  - pymdownx.highlight
+  - pymdownx.superfences
+
+plugins:
+  - search
+  - i18n:
+      docs_structure: folder
+      languages:
+        - locale: en
+          default: true
+          name: English
+          build: true
+        - locale: de
+          name: Deutsch
+          build: true
+          nav_translations:
+            Overview: Übersicht
+            How-To: Anleitungen
+            Installation & Setup: Installation & Setup
+            Dashboard: Dashboard
+            Options: Optionen
+            Controls: Steuerung
+            Multiple Accounts: Mehrere Konten
+            Reauth after Token Expiry: Erneute Anmeldung nach Token-Ablauf
+            Energy Dashboard: Energie-Dashboard
+            Reference: Referenz
+            Sensors: Sensoren
+            API Endpoints: API-Endpunkte
+            Error Behaviour: Fehlerverhalten
