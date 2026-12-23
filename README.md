@@ -133,13 +133,16 @@ Control commands to a master affect the entire master-slave group.
 3. **Settings → Devices & Services → Add Integration → "Felicity Energy"**.
 
 Releases provide `felicity_energy.zip` (`hacs.json` has `zip_release: true`), so
-HACS installs the published release assets.
+HACS installs the published release assets. The ZIP contains the integration
+files at its root, which is the layout HACS extracts into
+`custom_components/felicity_energy/`.
 
 ### Manual
 
 1. Download the release ZIP `felicity_energy.zip` from
    [Releases](https://github.com/felicity-solar/ha-felicity/releases).
-2. Unzip so that this path exists:
+2. Create the folder `<HA config>/custom_components/felicity_energy/` and
+   extract the ZIP contents into it, so that this path exists:
 
    ```
    <HA config>/custom_components/felicity_energy/manifest.json

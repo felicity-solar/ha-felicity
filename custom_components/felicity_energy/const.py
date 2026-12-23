@@ -9,7 +9,7 @@ from typing import Any, Final
 
 DOMAIN: Final = "felicity_energy"
 NAME: Final = "Felicity Energy"
-VERSION: Final = "0.19.0"
+VERSION: Final = "0.19.1"
 
 # Configuration keys ---------------------------------------------------------
 CONF_AUTH_MODE: Final = "auth_mode"

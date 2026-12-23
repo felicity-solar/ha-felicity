@@ -61,8 +61,9 @@ jobs:
           print()
           print("### Installation")
           print()
-          print("1. Download `felicity_energy.zip` (or install via HACS as a custom repository).")
-          print("2. Extract so that `custom_components/felicity_energy/manifest.json` exists.")
+          print("1. Install via HACS as a custom repository (recommended).")
+          print("2. For a manual install, download `felicity_energy.zip` and extract")
+          print("   its contents into `<HA config>/custom_components/felicity_energy/`.")
           print("3. Restart Home Assistant and add the integration.")
           PY
 
@@ -82,7 +83,7 @@ jobs:
                       continue
                   if "__pycache__" in path.parts or path.suffix == ".pyc":
                       continue
-                  archive.write(path, path.relative_to("custom_components"))
+                  archive.write(path, path.relative_to(source))
           print(f"Built {target} ({target.stat().st_size} bytes)")
           PY
           python - <<'PY'
@@ -91,22 +92,25 @@ jobs:
           with ZipFile("felicity_energy.zip") as archive:
               names = archive.namelist()
           required = {
-              "felicity_energy/manifest.json",
-              "felicity_energy/__init__.py",
-              "felicity_energy/api_cloud.py",
-              "felicity_energy/config_flow.py",
-              "felicity_energy/const.py",
-              "felicity_energy/coordinator.py",
-              "felicity_energy/energy.py",
-              "felicity_energy/sensor.py",
-              "felicity_energy/strings.json",
-              "felicity_energy/translations/en.json",
-              "felicity_energy/translations/de.json",
+              "manifest.json",
+              "__init__.py",
+              "api_cloud.py",
+              "config_flow.py",
+              "const.py",
+              "coordinator.py",
+              "energy.py",
+              "sensor.py",
+              "strings.json",
+              "translations/en.json",
+              "translations/de.json",
           }
           missing = sorted(required - set(names))
           if missing:
               raise SystemExit(f"ZIP is missing files: {missing}")
-          print(f"ZIP contains {len(names)} files with the expected root folder.")
+          print(
+              f"ZIP contains {len(names)} files at the root "
+              "(HACS zip_release layout)."
+          )
           PY
 
       - name: Publish GitHub Release

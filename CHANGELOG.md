@@ -7,12 +7,24 @@ versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.19.1] - 2026-12-23
+
 ### Changed
 
 - Migrated the repository to GitHub (`felicity-solar/ha-felicity`): GitHub
   Actions for CI, docs (GitHub Pages) and releases, HACS custom repository
   installation, and updated documentation/metadata links. Removed the internal
   Gitea PR/release environment infrastructure.
+
+### Fixed
+
+- **HACS installation:** the release ZIP now contains the integration files at
+  the ZIP root instead of a `felicity_energy/` subfolder. HACS `zip_release`
+  extracts the asset directly into `custom_components/felicity_energy/`, so the
+  previous layout created `custom_components/felicity_energy/felicity_energy/`
+  and the integration did not appear under "Add integration". Manual
+  installation now extracts the ZIP contents into
+  `custom_components/felicity_energy/`; EN/DE documentation updated.
 
 ## [0.19.0] - 2026-12-17
 
@@ -1042,7 +1054,9 @@ month.
 - HACS custom repositories are primarily supported via GitHub; this repository
   is on Gitea.
 
-[Unreleased]: https://github.com/felicity-solar/ha-felicity/compare/v0.9.1...main
+[Unreleased]: https://github.com/felicity-solar/ha-felicity/compare/v0.19.1...main
+[0.19.1]: https://github.com/felicity-solar/ha-felicity/compare/v0.19.0...v0.19.1
+[0.19.0]: https://github.com/felicity-solar/ha-felicity/releases/tag/v0.19.0
 [0.9.1]: https://github.com/felicity-solar/ha-felicity/compare/v0.9.0...v0.9.1
 [0.9.0]: https://github.com/felicity-solar/ha-felicity/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/felicity-solar/ha-felicity/compare/v0.7.3...v0.8.0

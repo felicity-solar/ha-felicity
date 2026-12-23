@@ -9,11 +9,19 @@
 
 ## Installation
 
-### Manual (recommended)
+### HACS (recommended)
+
+1. Add `https://github.com/felicity-solar/ha-felicity` as a custom repository
+   in HACS (category **Integration**).
+2. Install **Felicity Energy** and restart Home Assistant.
+3. **Settings → Devices & Services → Add Integration → "Felicity Energy"**.
+
+### Manual
 
 1. Download the release ZIP `felicity_energy.zip` from
    [Releases](https://github.com/felicity-solar/ha-felicity/releases).
-2. Unzip so that this path exists:
+2. Create the folder `<HA config>/custom_components/felicity_energy/` and
+   extract the ZIP contents into it, so that this path exists:
 
    ```
    <HA config>/custom_components/felicity_energy/manifest.json

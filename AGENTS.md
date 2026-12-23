@@ -9,7 +9,7 @@ Guidelines for humans and AI agents working in this repository.
 - Type: Home Assistant custom integration (HACS-compatible)
 - Language: Python 3.13, asyncio, aiohttp
 - Data source: Felicity Cloud (`cloud_polling`)
-- Current version: `0.19.0`
+- Current version: `0.19.1`
 
 The integration is read-only by default. Writable entities
 (`select`/`number`) are opt-in via the `enable_controls` option and follow the
@@ -188,7 +188,10 @@ When a new endpoint is used:
 
 - Releases only via a tag `v*`.
 - `release.yml` checks version, tests and Ruff.
-- ZIP structure: `felicity_energy/` at the top level.
+- ZIP structure: integration files (`manifest.json`, `__init__.py`, …) at the
+  ZIP root — HACS `zip_release` extracts the asset directly into
+  `custom_components/felicity_energy/`; manual installs extract the ZIP
+  contents into that directory.
 - Generate the release body from `CHANGELOG.md`.
 - Before the tag: merge the PR, CI green, changelog updated.
 - After the tag: GitHub release with `felicity_energy.zip` (HACS `zip_release`).

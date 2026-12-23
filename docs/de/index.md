@@ -70,7 +70,8 @@ Der Hausverbrauch ist die Bilanz `PV + Netz − Batterie`.
 
 1. Release-ZIP `felicity_energy.zip` von
    [Releases](https://github.com/felicity-solar/ha-felicity/releases) herunterladen.
-2. ZIP entpacken, so dass dieser Pfad entsteht:
+2. Den Ordner `<HA-Konfiguration>/custom_components/felicity_energy/` anlegen
+   und den Inhalt des ZIPs hinein entpacken, so dass dieser Pfad entsteht:
 
    ```
    <HA-Konfiguration>/custom_components/felicity_energy/manifest.json

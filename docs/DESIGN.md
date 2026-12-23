@@ -1,4 +1,4 @@
-# Design: Felicity Energy v0.19.0
+# Design: Felicity Energy v0.19.1
 
 This document describes the complete architecture, the data flows, the
 error strategy, the test strategy and the CI/CD topology of the integration.
@@ -6,7 +6,7 @@ It is written to serve both as a blueprint and as an operations manual.
 
 - Repository: `https://github.com/felicity-solar/ha-felicity`
 - Integration Domain: `felicity_energy`
-- Version: `0.19.0`
+- Version: `0.19.1`
 - Target Home Assistant: `>= 2025.1` (developed and tested against 2026.12.1)
 - IoT Class: `cloud_polling`
 
@@ -762,15 +762,15 @@ The release workflow aborts on a mismatch.
 ### 13.2 Sequence
 
 ```text
-git tag v0.19.0
-git push origin v0.19.0
+git tag v0.19.1
+git push origin v0.19.1
         │
         ▼
 release.yml
   1. Checkout
   2. Check versions (--expected-version from the tag)
   3. Tests + Ruff
-  4. Build ZIP: felicity_energy/ (root in the ZIP)
+  4. Build ZIP: integration files at the ZIP root
   5. Create (or update) the GitHub Release
   6. Upload/replace the felicity_energy.zip asset
 ```
@@ -779,23 +779,24 @@ release.yml
 
 ```text
 felicity_energy.zip
-└── felicity_energy/
-    ├── __init__.py
-    ├── api_cloud.py
-    ├── config_flow.py
-    ├── const.py
-    ├── coordinator.py
-    ├── energy.py
-    ├── manifest.json
-    ├── sensor.py
-    ├── strings.json
-    └── translations/
-        ├── en.json
-        └── de.json
+├── __init__.py
+├── api_cloud.py
+├── config_flow.py
+├── const.py
+├── coordinator.py
+├── energy.py
+├── manifest.json
+├── sensor.py
+├── strings.json
+└── translations/
+    ├── en.json
+    └── de.json
 ```
 
-This structure is suitable both for manual installation (unpack into
-`custom_components/`) and for HACS `zip_release`.
+HACS `zip_release` extracts the asset directly into
+`custom_components/felicity_energy/`, so the integration files must be at the
+ZIP root (no extra `felicity_energy/` folder). Manual installation extracts the
+ZIP contents into `custom_components/felicity_energy/`.
 
 ### 13.4 Idempotence
 
