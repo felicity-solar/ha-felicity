@@ -11,6 +11,8 @@
 
 ### HACS (recommended)
 
+[![Open your Home Assistant instance and open a repository inside the Home Assistant Community Store.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=felicity-solar&repository=ha-felicity&category=integration)
+
 1. Add `https://github.com/felicity-solar/ha-felicity` as a custom repository
    in HACS (category **Integration**).
 2. Install **Felicity Energy** and restart Home Assistant.

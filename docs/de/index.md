@@ -61,6 +61,8 @@ Der Hausverbrauch ist die Bilanz `PV + Netz − Batterie`.
 
 ### HACS (empfohlen)
 
+[![Open your Home Assistant instance and open a repository inside the Home Assistant Community Store.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=felicity-solar&repository=ha-felicity&category=integration)
+
 1. `https://github.com/felicity-solar/ha-felicity` in HACS als benutzerdefiniertes
    Repository (Kategorie **Integration**) hinzufügen.
 2. **Felicity Energy** installieren und Home Assistant neu starten.
