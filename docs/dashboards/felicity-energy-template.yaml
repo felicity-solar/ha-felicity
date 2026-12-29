@@ -6,7 +6,7 @@
 ## special characters with underscores, then strips leading "felicity_".
 ##
 ## Example titles and their entity-ID prefixes:
-##   "Felicity SN1014963889"  →  sensor.felicity_sn1014963889_*
+##   "Felicity SN0000000001"  →  sensor.felicity_sn1014963889_*
 ##   "Felicity Energy (Demo)" →  sensor.felicity_energy_demo_*
 ##
 ## Steps:
@@ -16,8 +16,9 @@
 ##
 ## Required: lovelace-power-flow-card-plus OR the built-in
 ## "Energy" dashboard card type (power-flow-card).
-## The energy sensors must have produced at least one Statistics record
-## (wait ~5 min after first poll) before the statistics-graph cards work.
+## The current day/month of the energy bar chart shows the live counter value;
+## finished days/months appear once Home Assistant has compiled the hourly
+## long-term statistics (after the first full hour).
 ##
 
 title: Felicity Energy – SLUG
@@ -74,12 +75,10 @@ views:
             name: Netz (+ Bezug / − Einspeisung)
 
       ## ── 4. Energy totals – bar chart ───────────────────────────────────
-      - type: statistics-graph
+      - type: custom:felicity-energy-bar-card
         title: Strom (Tagesmengen)
         period: day
-        stat_types:
-          - change
-        chart_type: bar
+        periods: 7
         entities:
           - entity: sensor.SLUG_solar_energy
             name: Solar PV

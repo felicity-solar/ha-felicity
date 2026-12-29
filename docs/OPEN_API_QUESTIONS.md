@@ -17,6 +17,10 @@ implemented or in progress; items 5 and 6 depend on the fields confirmed below.
 > `Authorization: Bearer_<token>`; the path constants are correct. The
 > observations below are the state before that answer and are kept for context.
 > The only remaining question is the host split in §9.
+>
+> **Superseded 2026-12-24:** the customer decided all `/openApi/**` calls use
+> `open-api` (`https://open-api.felicitysolar.com` /
+> `https://open-api-eu.felicitysolar.com`) — see §13 item 4.
 
 We log in with e-mail and password exactly as described:
 
@@ -312,8 +316,10 @@ vendor API export `openApi.md`. The full record with consequences lives in
 4. Host for data calls: the documentation says every API lives on
    `open-api.felicitysolar.com` (and the customer repeated that on 2026-11-12),
    the confirmed answer of 2026-11-03 said `shine-api` for `/openApi/**`, and in
-   practice `open-api` returns `401` for data calls. Which host is final for
-   data calls? Until it is verified live, the integration keeps `shine-api`.
+   practice `open-api` returned `401` for data calls. **Resolved 2026-12-24:**
+   the customer confirmed all `/openApi/**` calls use
+   `https://open-api.felicitysolar.com` (International) and
+   `https://open-api-eu.felicitysolar.com` (Europe).
 
 ---
 

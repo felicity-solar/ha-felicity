@@ -38,6 +38,8 @@ from .controls import FelicityWriteError
 from .coordinator import FelicityDataUpdateCoordinator
 from .entity import (
     device_info_for,
+    iter_device_targets,
+    ref_for_coordinator,
     remove_control_entities,
     schedule_read_back,
 )
@@ -61,28 +63,36 @@ async def async_setup_entry(
         remove_control_entities(hass, entry)
         return
     runtime = entry.runtime_data
-    for subentry in entry.subentries.values():
-        coordinator = runtime.coordinators.get(subentry.subentry_id)
-        if coordinator is None:
-            continue
-        data = coordinator.data
-        model = data.device_model if data is not None else None
-        device_sn = (data.device_sn if data is not None else None) or (
-            coordinator.device_sn
-        )
-        labels: Mapping[int, str] = {}
-        if device_sn:
-            try:
-                settings = await runtime.writes.async_get_settings(
-                    coordinator.plant_id, device_sn
-                )
-                labels = settings.mode_labels
-            except FelicityError:
-                labels = {}
-        family = resolve_device_family(model)
-        if not labels and family is not None:
-            labels = family.mode_labels
+    for subentry, coordinator in iter_device_targets(entry):
+        ref = ref_for_coordinator(coordinator)
+        if ref is not None and ref.is_modbus:
+            if not runtime.writes.supports_writes_for(ref):
+                continue
+            labels: Mapping[int, str] = runtime.writes.settings_for_ref(ref).mode_labels
+            model = (
+                coordinator.data.device_model if coordinator.data is not None else None
+            )
+        else:
+            data = coordinator.data
+            model = data.device_model if data is not None else None
+            device_sn = (data.device_sn if data is not None else None) or (
+                coordinator.device_sn
+            )
+            labels = {}
+            if device_sn:
+                try:
+                    settings = await runtime.writes.async_get_settings(
+                        coordinator.plant_id, device_sn
+                    )
+                    labels = settings.mode_labels
+                except FelicityError:
+                    labels = {}
+            family = resolve_device_family(model)
+            if not labels and family is not None:
+                labels = family.mode_labels
         if not labels:
+            # Rule 3.6.3: without device-reported labels or a confirmed profile
+            # there is no select, and the device is reported instead of guessed.
             _report_unknown_family(hass, subentry, coordinator, model)
             # The other control entities are model-independent and stay.
             continue
@@ -106,9 +116,9 @@ def _report_unknown_family(
         subentry.data.get("device_sn")
     )
     _LOGGER.warning(
-        "No operating-mode labels for model %s (serial %s): neither "
-        "deviceSetting/params nor a confirmed device family profile answers; "
-        "the mode select stays disabled until the profile is added",
+        "No operating-mode labels for model %s (serial %s): neither the device "
+        "params, a confirmed device family nor a verified Modbus profile "
+        "answers; the mode select stays disabled until it is added",
         model or "unknown",
         device_sn or "unknown",
     )
@@ -178,31 +188,35 @@ class FelicityOperatedModeSelect(
 
     async def async_select_option(self, option: str) -> None:
         """Write the selected mode; the coordinator reads the result back."""
-        label_to_code = {label: code for code, label in self._labels.items()}
-        mode = label_to_code.get(option)
-        if mode is None:
-            raise HomeAssistantError(f"Unknown operating mode {option!r}")
-        data = self.coordinator.data
-        device_sn = (data.device_sn if data is not None else None) or (
-            self.coordinator.device_sn
-        )
-        if not device_sn:
-            raise HomeAssistantError("The device serial is not known yet")
+        writes = self._entry.runtime_data.writes
+        ref = ref_for_coordinator(self.coordinator)
         try:
-            await self._entry.runtime_data.writes.async_write_mode(
-                mode,
-                plant_id=self.coordinator.plant_id,
-                device_sn=device_sn,
-            )
+            if ref is not None and ref.is_modbus:
+                # The router validates the label against the verified profile.
+                await writes.async_write_mode_for(option, ref=ref)
+            else:
+                label_to_code = {label: code for code, label in self._labels.items()}
+                mode = label_to_code.get(option)
+                if mode is None:
+                    raise HomeAssistantError(f"Unknown operating mode {option!r}")
+                data = self.coordinator.data
+                device_sn = (data.device_sn if data is not None else None) or (
+                    self.coordinator.device_sn
+                )
+                if not device_sn:
+                    raise HomeAssistantError("The device serial is not known yet")
+                await writes.async_write_mode(
+                    mode,
+                    plant_id=self.coordinator.plant_id,
+                    device_sn=device_sn,
+                )
         except FelicityWriteError as err:
             raise HomeAssistantError(str(err)) from err
         except FelicityError as err:
-            raise HomeAssistantError(
-                f"Felicity Cloud rejected the write: {err}"
-            ) from err
+            raise HomeAssistantError(f"The device rejected the write: {err}") from err
         schedule_read_back(self.hass, self.coordinator)
 
     @property
     def device_info(self) -> DeviceInfo:
-        """Group the setting under the plant device."""
-        return device_info_for(self._entry, self._subentry, self.coordinator.device_sn)
+        """Group the setting under the device it belongs to."""
+        return device_info_for(self._entry, self._subentry, self.coordinator)

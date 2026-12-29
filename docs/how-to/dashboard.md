@@ -9,7 +9,9 @@ plant-wide values and was removed on 2026-12-17.
 
 ## What the dashboard contains
 
-Every dashboard has three views and uses all sensors of the account:
+Every dashboard has three views and uses all sensors of the account. When
+controls are enabled (the default), every writable device additionally gets an
+editable **Controls** view (see below and [controls](controls.md)).
 
 ### Overview
 
@@ -25,9 +27,9 @@ Every dashboard has three views and uses all sensors of the account:
 
 | Card | Content |
 |---|---|
-| **Energy counters** | All six kWh sensors (solar, grid import/export, battery charge/discharge, home consumption) |
-| **Daily energy (7 days)** | Bar chart of the daily totals |
-| **Monthly energy (12 months)** | Bar chart of the monthly totals |
+| **Energy counters (today, kWh)** | All six daily kWh sensors (solar, grid import/export, battery charge/discharge, home consumption) |
+| **Daily energy (7 days)** | Bar chart of the six day counters: the current day is the live counter value, finished days come from the long-term statistics |
+| **Monthly energy (12 months)** | Bar chart of the six month counters: the current month is the live counter value, finished months come from the long-term statistics |
 | **Power balance (7 days)** | Hourly average of solar, battery and grid |
 
 ### Diagnostics
@@ -49,6 +51,24 @@ entity has a value. For `unknown`, the Home Assistant gauge card otherwise keeps
 rendering "Entity is non-numeric" — for accounts without Open API access the
 diagnostics view would be a wall of errors. The full list below it still shows
 the sensors as `unknown`.
+
+### Controls (cloud and local TCP)
+
+Writable devices get an editable **Controls** view with the same
+`custom:felicity-controls-card` as a cloud plant. It shows the operating mode
+(`select`) and the six writable limits (`number`):
+
+| Card | Content |
+|---|---|
+| **Note** | Read first, write later, two writes per minute, 30 s read-back, masters and stand-alone devices only |
+| **Settings** | Operating mode, the four auto-charge SoC limits and the maximum charge/discharge current with a **Save** button |
+
+Changes stay local in the form until **Save** is pressed; then all changed
+fields are sent in one request. A local TCP plant with several inverters gets
+one Controls view per writable device, each targeting its own `device_key`.
+Values are read back after 30 seconds; a value that did not change means the
+write failed. Missing values stay `unknown` and nothing is assumed. Without
+writable controls the view is omitted.
 
 <!-- screenshot: auto-generated dashboard -->
 

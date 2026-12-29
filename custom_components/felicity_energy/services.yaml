@@ -1,6 +1,6 @@
 set_settings:
   name: Set device settings
-  description: Write changed Felicity device settings in one request.
+  description: Write changed settings of one device in a single request.
   fields:
     entry_id:
       name: Config entry
@@ -8,10 +8,16 @@ set_settings:
       required: true
       selector:
         text:
+    device_key:
+      name: Device key
+      description: Required for Modbus entries — the device subentry id that receives the write.
+      required: false
+      selector:
+        text:
     plant_id:
       name: Plant
-      description: The plant id of the subentry.
-      required: true
+      description: The plant id of the subentry. Required for cloud/demo entries; optional for Modbus.
+      required: false
       selector:
         text:
     settings:

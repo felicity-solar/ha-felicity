@@ -27,7 +27,7 @@ import json
 import logging
 import math
 import time
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass, replace
 from datetime import datetime, tzinfo
 from typing import Any, Final, Literal, NoReturn
@@ -60,7 +60,6 @@ from .const import (
     CONF_DEVICE_SN,
     CONF_GRID_POWER_SIGN,
     CONF_OPEN_API_BASE_URL,
-    CONF_OPEN_API_DATA_BASE_URL,
     CONF_PLANT_ID,
     CONF_REFRESH_TOKEN,
     CONF_SERVER,
@@ -148,46 +147,40 @@ _OpenApiEndpoint = Literal[
 ]
 
 
-class FelicityError(Exception):
-    """Base error for the Felicity client."""
+# The error hierarchy and FelicitySnapshot now live in ``models.py`` so that
+# cloud and Modbus share one data contract.  Re-exported here to keep every
+# existing ``from .api_cloud import ...`` working unchanged.
+from .models import (  # noqa: E402
+    FelicityApiError,
+    FelicityAuthError,
+    FelicityClientUpgradeRequired,
+    FelicityConnectionError,
+    FelicityError,
+    FelicityNoDataError,
+    FelicityOpenApiAccessError,
+    FelicityOpenApiDisabledError,
+    FelicitySnapshot,
+)
 
-
-class FelicityConnectionError(FelicityError):
-    """The cloud could not be reached or timed out."""
-
-
-class FelicityAuthError(FelicityError):
-    """The access token is missing, invalid or expired."""
-
-
-class FelicityOpenApiAccessError(FelicityAuthError):
-    """The Open API rejected the token for one endpoint.
-
-    Raised by :meth:`FelicityApiClient.async_open_api_request` on HTTP 401/403
-    or ``code 998``. Expired tokens are handled by the proactive refresh (a
-    failed refresh raises ``FelicityAuthError`` → reauth), so a rejection here
-    means the account is not enabled for that endpoint — not that the stored
-    credentials are wrong. Callers degrade the affected endpoint
-    instead of starting a reauthentication loop.
-    """
-
-
-class FelicityApiError(FelicityError):
-    """The cloud returned an error response."""
-
-
-class FelicityClientUpgradeRequired(FelicityApiError):
-    """The cloud refused this client generation (business code 1006062).
-
-    Felicity's answer to the login for an existing account when the request
-    does not carry the current client generation (``Node`` header and the right
-    node host). It is neither a wrong password nor a connection
-    problem, so it gets its own translation key instead of ``api_error``.
-    """
-
-
-class FelicityNoDataError(FelicityError):
-    """The cloud responded, but no usable measurement was present."""
+__all__ = [
+    "FelicityApiClient",
+    "FelicityApiError",
+    "FelicityAuthError",
+    "FelicityClientConfig",
+    "FelicityClientUpgradeRequired",
+    "FelicityConnectionError",
+    "FelicityError",
+    "FelicityNoDataError",
+    "FelicityOpenApiAccessError",
+    "FelicityOpenApiDisabledError",
+    "FelicitySnapshot",
+    "LoginResult",
+    "OAuth2Tokens",
+    "PlantCandidate",
+    "PlantDevice",
+    "async_login",
+    "create_api_client",
+]
 
 
 @dataclass(slots=True)
@@ -240,20 +233,20 @@ class FelicityClientConfig:
             # else must go through the real client so a missing or invalid token
             # ends in reauth instead of simulated values.
             auth_mode = AUTH_MODE_LOGIN
+        open_api_base_url = str(
+            merged.get(CONF_OPEN_API_BASE_URL)
+            or resolve_server(merged.get(CONF_SERVER))[1]
+        ).rstrip("/")
         return cls(
             auth_mode=auth_mode,
             api_base_url=str(
                 merged.get(CONF_API_BASE_URL)
                 or resolve_server(merged.get(CONF_SERVER))[0]
             ).rstrip("/"),
-            open_api_base_url=str(
-                merged.get(CONF_OPEN_API_BASE_URL)
-                or resolve_server(merged.get(CONF_SERVER))[1]
-            ).rstrip("/"),
-            open_api_data_base_url=str(
-                merged.get(CONF_OPEN_API_DATA_BASE_URL)
-                or resolve_server(merged.get(CONF_SERVER))[2]
-            ).rstrip("/"),
+            open_api_base_url=open_api_base_url,
+            # All /openApi/** calls share the node's open-api host; a legacy
+            # stored open_api_data_base_url (shine-api) must not override it.
+            open_api_data_base_url=open_api_base_url,
             node=node_code(merged.get(CONF_SERVER)),
             access_token=_clean_text(merged.get(CONF_ACCESS_TOKEN)),
             refresh_token=_clean_text(merged.get(CONF_REFRESH_TOKEN)),
@@ -265,97 +258,13 @@ class FelicityClientConfig:
 
 
 @dataclass(slots=True, frozen=True)
-class FelicitySnapshot:
-    """Normalised live values for the four preview entities.
+class PlantDevice:
+    """One device of a plant as returned by ``devices/list``."""
 
-    ``None`` always means "the cloud did not report this value".  It is never
-    replaced with ``0``; Home Assistant renders it as ``unknown`` instead of
-    polluting long-term statistics with a made-up zero.
-    """
-
-    solar_power_w: float | None = None
-    battery_soc: float | None = None
-    battery_power_w: float | None = None
-    grid_power_w: float | None = None
-    home_power_w: float | None = None
-    grid_import_power_w: float | None = None
-    grid_export_power_w: float | None = None
-    solar_energy_kwh: float | None = None
-    grid_import_energy_kwh: float | None = None
-    grid_export_energy_kwh: float | None = None
-    battery_charge_energy_kwh: float | None = None
-    battery_discharge_energy_kwh: float | None = None
-    home_energy_kwh: float | None = None
-    last_reported: datetime | None = None
-    work_mode: str | None = None
-    device_sn: str | None = None
-    source: str = "cloud"
-
-    # Diagnostics of deviceDataBasic / deviceSetting. Missing stays None, never 0.
-    collector_sn: str | None = None
-    device_status: str | None = None
-    device_model: str | None = None
-    firmware_version: str | None = None
-    rated_power_kwp: float | None = None
-    operated_mode: int | None = None
-    grid_auto_start_charge_soc: float | None = None
-    grid_auto_exit_charge_soc: float | None = None
-    gen_auto_start_charge_soc: float | None = None
-    gen_auto_exit_charge_soc: float | None = None
-    battery_max_charged_current: float | None = None
-    battery_max_discharge_current: float | None = None
-    # Diagnostic mirror of the devicePowerData values. ``open_grid_power_w`` is
-    # the resolved grid value (gridPower with the ctPower replacement),
-    # ``open_battery_soc`` the raw ``emsSoc``.
-    open_grid_power_w: float | None = None
-    open_battery_soc: float | None = None
-
-    # Open events of ``deviceDataWarn`` (alarms and faults). ``available`` is
-    # False when the endpoint could not be read, so "no fault" is never
-    # reported for an account without Open API access.
-    warnings: tuple[DeviceWarn, ...] = ()
-    warnings_available: bool = False
-
-    # Temperatures of the newest ``deviceDataHistory`` record (°C).
-    heat_sink_temp_c: float | None = None
-    ambient_temp_c: float | None = None
-
-    # Plant totals: the sum over every inverter (separate device/page).
-    plant_solar_power_w: float | None = None
-    plant_grid_power_w: float | None = None
-    plant_battery_power_w: float | None = None
-    plant_home_power_w: float | None = None
-    plant_battery_soc: float | None = None
-
-    @property
-    def latest_fault(self) -> DeviceWarn | None:
-        """Return the newest fault event of the current answer window.
-
-        ``deviceDataWarn`` has no "active" flag, so the newest ``F`` event is
-        the best available answer. ``None`` when the endpoint was not readable
-        or the window carries no fault.
-        """
-        faults = [warn for warn in self.warnings if warn.is_fault]
-        if not faults:
-            return None
-        return max(
-            faults,
-            key=lambda warn: warn.reported_at or datetime.min,
-        )
-
-    @property
-    def has_any_value(self) -> bool:
-        """Return True if at least one measurement is present."""
-        return any(
-            value is not None
-            for value in (
-                self.solar_power_w,
-                self.battery_soc,
-                self.battery_power_w,
-                self.grid_power_w,
-                self.home_power_w,
-            )
-        )
+    device_sn: str
+    model: str | None = None
+    role: DeviceRole | None = None
+    device_type: str | None = None
 
 
 @dataclass(slots=True, frozen=True)
@@ -366,11 +275,26 @@ class PlantCandidate:
     plant_name: str | None = None
     device_sn: str | None = None
     device_model: str | None = None
+    # Inverters and batteries of the plant as ``devices/list`` returned them.
+    # The dialog names the plant size with this count; it is never guessed.
+    device_count: int = 1
+    is_parallel: bool = False
+    # Device rows for the selection dialog (role/model/serial); empty when the
+    # caller only built the candidate from a single device.
+    devices: tuple[PlantDevice, ...] = ()
 
     @property
     def label(self) -> str:
-        """Human readable label for the selection list."""
+        """Human readable label for the selection list.
+
+        The dialog can only show one line per plant, so the size ends up in
+        that line: ``3x master/slave`` for a parallel plant with three
+        devices. The count alone is shown when the roles are unknown.
+        """
         parts = [self.plant_name or self.plant_id]
+        if self.device_count > 1:
+            size = f"{self.device_count}x"
+            parts.append(f"{size} master/slave" if self.is_parallel else size)
         if self.device_model:
             parts.append(self.device_model)
         if self.device_sn:
@@ -446,6 +370,75 @@ def _unwrap_envelope(payload: Any) -> Any:
 
     data = payload.get("data")
     return data if data is not None else payload
+
+
+_REDACTED = "<redacted>"
+_SENSITIVE_KEYS: Final = frozenset(
+    {
+        "authorization",
+        "password",
+        "openapipassword",
+        "token",
+        "accesstoken",
+        "refreshtoken",
+        "secret",
+        "client_secret",
+    }
+)
+
+
+def _redact_mapping(data: Mapping[str, Any]) -> dict[str, Any]:
+    """Return a copy with credentials removed for safe debug logging."""
+    result: dict[str, Any] = {}
+    for key, value in data.items():
+        if str(key).lower() in _SENSITIVE_KEYS:
+            result[key] = _REDACTED
+        elif isinstance(value, Mapping):
+            result[key] = _redact_mapping(value)
+        else:
+            result[key] = value
+    return result
+
+
+def _redact_body(text: str | None) -> str:
+    """Return a bounded, redacted response body for debug logging."""
+    if not text:
+        return ""
+    try:
+        parsed = json.loads(text)
+    except json.JSONDecodeError:
+        return text[:500]
+    if isinstance(parsed, Mapping):
+        return json.dumps(_redact_mapping(parsed), ensure_ascii=False)[:500]
+    return text[:500]
+
+
+def _log_open_api_failure(
+    *,
+    method: str,
+    url: str,
+    headers: Mapping[str, Any],
+    params: Mapping[str, Any] | None,
+    json_body: Mapping[str, Any] | None,
+    status: int | None = None,
+    text: str | None = None,
+) -> None:
+    """Log the exact parameters of a failed Open API request, without secrets."""
+    safe_headers = {
+        key: ("Bearer_<redacted>" if key.lower() == "authorization" else value)
+        for key, value in headers.items()
+    }
+    _LOGGER.debug(
+        "Felicity Open API request failed: method=%s url=%s headers=%s "
+        "params=%s body=%s status=%s response=%s",
+        method,
+        url,
+        safe_headers,
+        _redact_mapping(params) if params is not None else None,
+        _redact_mapping(json_body) if json_body is not None else None,
+        status,
+        _redact_body(text),
+    )
 
 
 def _contains_any(message: str, phrases: tuple[str, ...]) -> bool:
@@ -653,14 +646,38 @@ def _select_open_api_device(records: list[OpenApiDevice]) -> OpenApiDevice | Non
 
 
 def _plant_candidate(
-    plant_id: str, plant_name: str | None, device: OpenApiDevice
+    plant_id: str,
+    plant_name: str | None,
+    device: OpenApiDevice,
+    records: Iterable[OpenApiDevice] = (),
 ) -> PlantCandidate:
-    """Build the selection entry for one plant."""
+    """Build the selection entry for one plant.
+
+    ``device_count`` is the number of devices ``devices/list`` returned for the
+    plant (inverters and battery packs), never a guessed size. ``is_parallel``
+    is true when the list carries a slave or more than one inverter: the setup
+    dialog names such a plant a master/slave system. Without records the
+    candidate keeps the single device it was built from.
+    """
+    devices = list(records)
+    inverters = [item for item in devices if _open_device_is_inverter(item)]
+    has_slave = any(item.role is DeviceRole.SLAVE for item in devices)
     return PlantCandidate(
         plant_id=plant_id,
         plant_name=plant_name,
         device_sn=device.device_sn,
         device_model=device.model,
+        device_count=len(devices) or 1,
+        is_parallel=has_slave or len(inverters) > 1,
+        devices=tuple(
+            PlantDevice(
+                device_sn=item.device_sn,
+                model=item.model,
+                role=item.role,
+                device_type=item.device_type,
+            )
+            for item in devices
+        ),
     )
 
 
@@ -879,7 +896,7 @@ class FelicityApiClient:
             # The account is not enabled for /openApi/** (code 998). Without it
             # there is no data source left, but a reauth would only loop: the
             # token itself is fine. Report "no data" once per poll instead.
-            raise FelicityNoDataError(
+            raise FelicityOpenApiDisabledError(
                 "The Felicity account is not enabled for the Open API"
             )
         basic = await self._async_open_api_call(
@@ -905,6 +922,15 @@ class FelicityApiClient:
             device_sn=target_sn,
         )
         if not snapshot.has_any_value:
+            raw_keys = (
+                sorted(str(key) for key in power.raw)
+                if isinstance(power.raw, Mapping)
+                else []
+            )
+            _LOGGER.debug(
+                "devicePowerData returned no usable live values (record keys: %s)",
+                ", ".join(raw_keys[:20]) or "none",
+            )
             raise FelicityNoDataError(
                 "Felicity Cloud responded, but none of the requested values "
                 "were present"
@@ -968,10 +994,10 @@ class FelicityApiClient:
     ) -> Any:
         """Call an ``/openApi/...`` endpoint.
 
-        The documented data endpoints live on the node's ``shine-api`` host and
-        expect ``Authorization: Bearer_<token>``. The token from
-        ``/openApi/sec/login`` is only valid for paths starting with
-        ``openApi``.
+        All ``/openApi/**`` endpoints (login, refresh and data) live on the
+        node's ``open-api`` host and expect ``Authorization: Bearer_<token>``.
+        The token from ``/openApi/sec/login`` is only valid for paths starting
+        with ``openApi``.
         """
         await self._async_ensure_token()
         url = urljoin(f"{self._config.open_api_data_base_url}/", path.lstrip("/"))
@@ -989,6 +1015,17 @@ class FelicityApiClient:
         }
         if json_body is not None:
             headers["Content-Type"] = "application/json"
+
+        def _log_failure(status: int | None = None, text: str | None = None) -> None:
+            _log_open_api_failure(
+                method=method,
+                url=url,
+                headers=headers,
+                params=params,
+                json_body=json_body,
+                status=status,
+                text=text,
+            )
 
         try:
             async with self._session.request(
@@ -1017,16 +1054,20 @@ class FelicityApiClient:
             # proactive refresh (a failed refresh raises FelicityAuthError →
             # reauth); here it means the account is not enabled for this
             # endpoint, which degrades instead of looping through reauth.
+            _log_failure(status, text)
             raise FelicityOpenApiAccessError(
                 f"Felicity Open API rejected the token (HTTP {status})"
             )
         if status == 429:
+            _log_failure(status, text)
             raise FelicityApiError("Felicity Open API rate limit reached")
         if status >= 500:
+            _log_failure(status, text)
             raise FelicityConnectionError(
                 f"Felicity Open API server error (HTTP {status})"
             )
         if status >= 400:
+            _log_failure(status, text)
             raise FelicityApiError(
                 f"Felicity Open API returned HTTP {status}: {text[:160]}"
             )
@@ -1034,6 +1075,7 @@ class FelicityApiClient:
         try:
             payload = json.loads(text)
         except json.JSONDecodeError as err:
+            _log_failure(status, text)
             raise FelicityApiError(
                 "Felicity Open API returned a non-JSON response"
             ) from err
@@ -1041,10 +1083,15 @@ class FelicityApiClient:
         # access; expired/revoked token codes (4010000, 1000004, 1000005, ...)
         # are real auth failures and must keep propagating to the reauth flow.
         if isinstance(payload, Mapping) and str(payload.get("code")) == "998":
+            _log_failure(status, text)
             raise FelicityOpenApiAccessError(
                 "Felicity Open API rejected the token (code 998)"
             )
-        return _unwrap_envelope(payload)
+        try:
+            return _unwrap_envelope(payload)
+        except FelicityError:
+            _log_failure(status, text)
+            raise
 
     # -- Open API: plants and devices ---------------------------------------
 
@@ -1094,7 +1141,9 @@ class FelicityApiClient:
                     plant.plant_id,
                 )
                 continue
-            candidates.append(_plant_candidate(plant.plant_id, plant.name, device))
+            candidates.append(
+                _plant_candidate(plant.plant_id, plant.name, device, records)
+            )
         return sorted(
             candidates, key=lambda item: (item.plant_name or "", item.plant_id)
         )
@@ -1675,6 +1724,17 @@ class DemoFelicityApiClient:
         """Return the simulated devicePowerData values (demo / PR environment)."""
         power, _, _ = await self._async_demo_records()
         return power
+
+    async def async_get_device_energy(
+        self, device_sn: str, *, plant_id: str | None = None
+    ) -> DeviceEnergy | None:
+        """The demo has no day-counter record; the coordinator integrates power.
+
+        ``None`` (not zeroes) keeps the demo on the same path as a real account
+        without Open API access: no day totals are invented, the cumulative
+        sensors come from integrating the simulated live power.
+        """
+        return None
 
     async def async_get_device_basic(self, device_sn: str) -> OpenApiDevice | None:
         """Return the simulated deviceDataBasic record (demo / PR environment)."""

@@ -14,26 +14,35 @@
 - Batteriepower: positiv = laden, negativ = entladen
 - Netzpower: positiv = Bezug (Standard), negativ = Einspeisung — umkehrbar über Optionen
 
-**Quelle (hybrid seit 11.11.2026):** `solar_generation_power`, `battery_power`
-und `grid_power` kommen aus `devicePowerData` als Hauptquelle mit
-Legacy-Rückfall; `grid_power` nutzt den vom Kunden bestätigten `ctPower`-Ersatz,
-wenn `gridPower` `0` oder leer ist, und eine harte Open-API-`0` überschreibt nie
-einen gemessenen Legacy-Wert. Der aufgelöste Netzwert speist auch die
-Bezugs-/Einspeisekanäle der Energiesensoren. `battery_soc` bleibt
-legacy-gefüttert: Ein `0`/leeres `emsSoc` bedeutet, dass der Wechselrichter
-keine Kommunikation mit dem Batteriepaket hat (Kundenantwort 11.11.2026),
-deshalb bleibt die `battSoc`-Präferenz erhalten (siehe `api-endpoints.md`).
+**Cloud-Quelle:** `solar_generation_power`, `battery_power`, `grid_power` und
+die Hauslast kommen aus `devicePowerData` als Hauptquelle mit Legacy-Rückfall;
+`grid_power` nutzt den vom Kunden bestätigten `ctPower`-Ersatz, wenn `gridPower`
+`0` oder leer ist, und eine harte Open-API-`0` überschreibt nie einen gemessenen
+Legacy-Wert. Der aufgelöste Netzwert speist auch die Bezugs-/Einspeisekanäle der
+Energiesensoren. `battery_soc` ist `devicePowerData.emsSoc` (Aliase `soc`,
+`batterySoc`, `battSoc`, `btSOC`, `btSOC2`; siehe `api-endpoints.md`).
+
+**TCP-Quelle (IVGM8K):** `grid_power` ist die Summe aus `0x1173`/`0x1174`/
+`0x1175`, die Hauslast die Summe aus `0x1120`/`0x1121`/`0x1122` und
+`battery_soc` kommt aus `0x1138` mit `0x113B` als Rückfall, wenn die erste
+Batterie fehlt. Fehlende Register bleiben `unknown` statt `0`.
 
 ## Energiesensoren
 
 | Key | Name | Einheit | Device Class | State Class |
 |---|---|---|---|---|
-| `solar_energy` | Solarenergie | `kWh` | `energy` | `total_increasing` |
-| `grid_import_energy` | Netzbezug Energie | `kWh` | `energy` | `total_increasing` |
-| `grid_export_energy` | Netzeinspeisung Energie | `kWh` | `energy` | `total_increasing` |
-| `battery_charge_energy` | Batterieladung Energie | `kWh` | `energy` | `total_increasing` |
-| `battery_discharge_energy` | Batterieentladung Energie | `kWh` | `energy` | `total_increasing` |
-| `home_energy` | Hausverbrauch (kumuliert) | `kWh` | `energy` | `total_increasing` |
+| `solar_energy` | Solarenergie (heute) | `kWh` | `energy` | `total` + `last_reset` |
+| `grid_import_energy` | Netzbezug Energie (heute) | `kWh` | `energy` | `total` + `last_reset` |
+| `grid_export_energy` | Netzeinspeisung Energie (heute) | `kWh` | `energy` | `total` + `last_reset` |
+| `battery_charge_energy` | Batterieladung Energie (heute) | `kWh` | `energy` | `total` + `last_reset` |
+| `battery_discharge_energy` | Batterieentladung Energie (heute) | `kWh` | `energy` | `total` + `last_reset` |
+| `home_energy` | Hausverbrauch (heute) | `kWh` | `energy` | `total` + `last_reset` |
+| `solar_month_energy` | Solarenergie (Monat) | `kWh` | `energy` | `total` + `last_reset` |
+| `grid_import_month_energy` | Netzbezug Energie (Monat) | `kWh` | `energy` | `total` + `last_reset` |
+| `grid_export_month_energy` | Netzeinspeisung Energie (Monat) | `kWh` | `energy` | `total` + `last_reset` |
+| `battery_charge_month_energy` | Batterieladung Energie (Monat) | `kWh` | `energy` | `total` + `last_reset` |
+| `battery_discharge_month_energy` | Batterieentladung Energie (Monat) | `kWh` | `energy` | `total` + `last_reset` |
+| `home_month_energy` | Hausverbrauch (Monat) | `kWh` | `energy` | `total` + `last_reset` |
 
 Die Energiesensoren folgen dem Tageswert der **Anlage** (`plantDataEnergy`,
 Summe aller Wechselrichter), wenn das Konto Open-API-Zugang hat; fehlt dieser
@@ -41,6 +50,19 @@ Datensatz, gilt der Tageswert des ausgewählten Wechselrichters
 (`deviceDataEnergy`), und ohne beides werden die Werte lokal aus den
 Leistungswerten integriert. Eine Anlage mit 12 Wechselrichtern meldet 87,5 kWh
 PV im Anlagensatz, wo der Master allein 46,1 kWh hat (geprüft am 14.12.2026).
+
+Lokales TCP (IVGM8K) liest eigene Tages- und Monatsregister, sodass Cloud und
+TCP dieselben zwölf Zähler mit `last_reset` um lokale Mitternacht (Tag) bzw.
+am Monatsanfang (Monat) bereitstellen. Ältere Firmware, die die Tages-/Monats-
+register ablehnt, liefert noch die Lebensdauerzähler (`0x1195`–`0x11B0`);
+daraus werden Tages- und Monatsdeltas mit gespeicherten Baselines abgeleitet.
+Der Cloud-Monatszähler summiert die gemessenen Tageswerte des aktuellen Monats.
+Damit bleiben die Tages-/Monatswerte der HA-Statistik auch bei verpasster
+00:00-Abfrage oder mehrtägiger Verbindungslücke korrekt. Die Tages- und
+Monatsdiagramme im automatischen Dashboard zeigen den Zählerstand am Ende jedes
+Tages bzw. Monats (`state`-Statistik) und für den aktuellen Tag/Monat den
+Live-Zustand der Entität. Ohne native Zähler
+wechseln alle zwölf Entitäten auf `total_increasing` ohne `last_reset`.
 
 ## Anlagen-Sensoren (Summe aller Wechselrichter)
 
@@ -65,18 +87,19 @@ Nur lesende Sensoren, gespeist von der Open API (`deviceDataBasic` /
 
 | Key | Name | Einheit | Device Class | Quelle |
 |---|---|---|---|---|
-| `collector_sn` | Collector-Seriennummer | – | – | `deviceDataBasic.collectorSn` |
+| `collector_sn` | Collector-Seriennummer | – | – | `deviceDataBasic.collectorSn`; Modbus TCP `0x5104`–`0x5113` (zwei ASCII-Ziffern pro Wort, NUL-gefüllt) |
 | `device_status` | Gerätestatus | - | - | `deviceDataBasic.status` (`FT` Fault, `NM` Normal, `AL` Alarm, `OL` Offline, `NR` Inventory) |
+| `work_mode` | Arbeitsmodus | – | – | `deviceDataHistory.workMode` über `WORK_MODE_LABELS`; Modbus TCP `0x1100`; als eigener Sensor aufgezeichnet, damit die Geräteinformation einen echten Verlauf hat |
 | `device_model` | Gerätemodell | – | – | `deviceDataBasic.deviceModel` |
-| `operated_mode` | Betriebsmodus (Einstellung) | – | `enum` | `deviceSetting.operatedMode`, Label aus `OPERATED_MODE_LABELS` |
-| `grid_auto_start_charge_soc` | Netz-Ladestart-SOC | `%` | – | `deviceSetting.gridAutoStartChargeSoc` |
-| `grid_auto_exit_charge_soc` | Netz-Ladeende-SOC | `%` | – | `deviceSetting.gridAutoExitChargeSoc` |
-| `gen_auto_start_charge_soc` | Generator-Ladestart-SOC | `%` | – | `deviceSetting.genAutoStartChargeSoc` |
-| `gen_auto_exit_charge_soc` | Generator-Ladeende-SOC | `%` | – | `deviceSetting.genAutoExitChargeSoc` |
-| `battery_max_charged_current` | Max. Batterieladestrom | `A` | `current` | `deviceSetting.batteryMaxChargedCurrent` |
-| `battery_max_discharge_current` | Max. Batterieentladestrom | `A` | `current` | `deviceSetting.batteryMaxDischargeCurrent` |
-| `heat_sink_temp` | Kühlkörpertemperatur | `°C` | `temperature` | `deviceDataHistory.tempMax` |
-| `ambient_temp` | Umgebungstemperatur | `°C` | `temperature` | `deviceDataHistory.tempMin` |
+| `operated_mode` | Betriebsmodus (Einstellung) | – | `enum` | `deviceSetting.operatedMode`; Modbus TCP `0x2144` |
+| `grid_auto_start_charge_soc` | Netz-Ladestart-SOC | `%` | – | `deviceSetting.gridAutoStartChargeSoc`; Modbus TCP `0x2120` |
+| `grid_auto_exit_charge_soc` | Netz-Ladeende-SOC | `%` | – | `deviceSetting.gridAutoExitChargeSoc`; Modbus TCP `0x2121` |
+| `gen_auto_start_charge_soc` | Generator-Ladestart-SOC | `%` | – | `deviceSetting.genAutoStartChargeSoc`; Modbus TCP `0x2122` |
+| `gen_auto_exit_charge_soc` | Generator-Ladeende-SOC | `%` | – | `deviceSetting.genAutoExitChargeSoc`; Modbus TCP `0x2123` |
+| `battery_max_charged_current` | Max. Batterieladestrom | `A` | `current` | `deviceSetting.batteryMaxChargedCurrent`; Modbus TCP `0x2117` (0,1 A) |
+| `battery_max_discharge_current` | Max. Batterieentladestrom | `A` | `current` | `deviceSetting.batteryMaxDischargeCurrent`; Modbus TCP `0x2118` (0,1 A) |
+| `heat_sink_temp` | Kühlkörpertemperatur | `°C` | `temperature` | `deviceDataHistory.tempMax`; Modbus TCP `max(0x1144, 0x1145)` (×1) |
+| `ambient_temp` | Umgebungstemperatur | `°C` | `temperature` | `deviceDataHistory.tempMin`; Modbus TCP `0x1146` (×1) |
 | `firmware_version` | Firmware-Version | – | – | `deviceDataBasic.firmwareVersion` |
 | `rated_power` | Nennleistung | `kWp` | – | `deviceDataBasic.ratedPower` |
 
@@ -98,11 +121,17 @@ Alle Sensoren tragen folgende Zusatzattribute:
 
 | Attribut | Beschreibung |
 |---|---|
-| `last_reported` | Meldezeit des neuesten `deviceDataHistory`-Satzes (`deviceDataTime`, Gerätezeit) |
+| `last_reported` | Cloud: Zeitstempel des neuesten `deviceDataHistory`-Eintrags (`deviceDataTime`, Gerätezeit). Modbus TCP: Zeitpunkt des letzten erfolgreichen Register-Reads, wenn das Profil keinen Gerätezeitstempel liefert |
 | `work_mode` | Laufmodus des Wechselrichters aus `deviceDataHistory.dataList.workMode` (`operated_mode` ist nur die konfigurierte Strategie) |
 | `device_sn` | Seriennummer des erkannten Geräts |
-| `source` | `demo` oder `open_api` |
-| `last_fault` | Jüngste Störung aus `deviceDataWarn` als `"<Code> · <Name>"`, z. B. `45 · 逆变电压故障`. Attribute: `fault_code`, `fault_name`, `fault_type` (`F`/`W`), `fault_time`, `fault_count`. Der **State** ändert sich je Störung, deshalb stehen Code und Bedeutung im Recorder-Verlauf und im Logbuch — der `problem`-Binärsensor bleibt der schnelle Ja/Nein-Indikator. |
+| `source` | `demo`, `open_api` oder `modbus` |
+| `last_fault` | Jüngste Störung aus `deviceDataWarn` als "<Code> · <Name>", z. B. `45 · 逆变电压故障`. Attribute: `fault_code`, `fault_name`, `fault_type` (`F`/`W`), `fault_time`, `fault_count`. Der **State** ändert sich je Störung, deshalb stehen Code und Bedeutung im Recorder-Verlauf und im Logbuch. |
+
+`work_mode` steht zusätzlich als eigener Sensor oben zur Verfügung; genau diesen
+öffnet die Geräteinformation im Dashboard als Verlauf. `last_reported`, `source`
+und `device_sn` sind dort nur Anzeige: ihre Zeilen haben keine Tap-Action und
+können daher nicht mehr den Netzleistungs-Graphen einer gemeinsamen Entität
+öffnen.
 
 Zusätzlich trägt der Batterie-SoC-Sensor den rohen Spec-Wert aus
 `devicePowerData` neben seinem Legacy-Zustand, und der Netz-Sensor spiegelt den
@@ -113,21 +142,27 @@ aufgelösten Open-API-Wert:
 | `open_grid_power_w` | `grid_power` | Aufgelöster Open-API-Netzwert: `devicePowerData.gridPower`, wobei `ctPower` einen `0`-/fehlenden Grid-Port-Wert ersetzt (Kundenantwort 11.11.2026). Er trägt immer das Spec-Vorzeichen (`positive = import`), weicht also bei aktivierter Option `positive = export` vom angezeigten Zustand ab — und im Legacy-Fallback, wenn die Open API nichts oder eine harte `0` liefert, die das Legacy-Payload füllt (der `acTtlInPower`-Fall) |
 | `open_battery_soc` | `battery_soc` | Rohes `devicePowerData.emsSoc` — der Zustand bleibt mit dem `emsSoc == 0 → battSoc`-Rückfall legacy-gefüttert, weil `0`/leer „keine Batteriekommunikation" bedeutet |
 
-## Binäre Sensoren
+## Störungs- und Alarm-Sensoren (Text)
 
-| Key | Name | Device class |
+| Key | Name | Zustand |
 |---|---|---|
-| `problem` | Problem | `problem` |
+| `problem` | Störung | Störungscode oder `-` |
+| `alarm` | Alarm | Alarmcode oder `-` |
 
-Störungen aus `/openApi/data/deviceDataWarn/{deviceSn}` (`warringType: F`) im
-Antwortfenster des Endpunkts (Standard: sieben Tage). `W` (Alarm) allein schaltet
-nicht ein. Der Zustand bleibt `unknown`, solange der Ereignis-Endpunkt nicht
-lesbar ist — ein Konto ohne Open-API-Zugang wirkt nie störungsfrei. Attribute:
-`faults` (Name, Code, Typ, Zeitpunkt), `fault_count`.
+Cloud: der Störungscode stammt aus `/openApi/data/deviceDataWarn/{deviceSn}`
+(`warringType: F`), der Alarmcode aus `W`-Ereignissen. Beide Sensoren bleiben
+`unknown`, solange der Ereignis-Endpunkt nicht lesbar ist — ein Konto ohne
+Open-API-Zugang wirkt nie störungsfrei.
+
+Modbus TCP: Störungen stammen aus dem niedrigsten gesetzten Bit in `0x1112`–
+`0x1117` (Bitposition + 1, zweistellig); Alarme aus `0x110B`–`0x1110` nach
+derselben Regel. Störung und Alarm sind unabhängig: Beide können gleichzeitig
+aktiv sein und erscheinen auf je eigenem Sensor; `-` bedeutet, dass kein
+passender Code aktiv ist. `0x1111` wird nicht ausgewertet.
 
 ## Steuerungs-Entities (optional)
 
-Entstehen nur mit der Option `enable_controls` (Standard aus). Sie sind
+Werden standardmäßig angelegt; nur `enable_controls: false` entfernt sie. Sie sind
 `config`-Entities und zeigen nie einen angenommenen Wert — nach einem Write
 liest der Coordinator nach 30 s erneut.
 

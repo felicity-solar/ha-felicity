@@ -473,14 +473,18 @@ class FelicityControlsCard extends HTMLElement {
     this._setStatus(t.saving);
     this._updateButton();
     try {
+      const serviceData = {
+        entry_id: this._config.entry_id,
+        plant_id: this._config.plant_id,
+        settings,
+      };
+      if (this._config.device_key) {
+        serviceData.device_key = this._config.device_key;
+      }
       const response = await this._hass.callService(
         "felicity_energy",
         "set_settings",
-        {
-          entry_id: this._config.entry_id,
-          plant_id: this._config.plant_id,
-          settings,
-        },
+        serviceData,
         undefined,
         true,
         true,

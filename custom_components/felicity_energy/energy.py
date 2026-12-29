@@ -23,13 +23,16 @@ Rules:
 from __future__ import annotations
 
 import logging
+import math
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
+from datetime import UTC, datetime, tzinfo
 from time import time
 from typing import Any
 
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.storage import Store
+from homeassistant.util import dt as dt_util
 
 from .api_cloud import FelicitySnapshot
 from .const import DOMAIN
@@ -43,14 +46,41 @@ STORAGE_VERSION = 1
 # 4 = 0.13.11 corrected the battery fields (no bat2ChartEnergy/batDis2Energy),
 # 5 = 0.13.12 re-runs the reset so the statistics are really cleared,
 # 6 = 0.13.14 clears the statistics that the offset counters wrote.
+# 7 = 0.20.0 switches day counters from total_increasing to total + last_reset
+#     and adds native month counters from the IVGM8K register map.
+# 8 = 0.20.0 clears the statistics written during the short power-integration
+#     period and stores baselines for cumulative and month accumulation.
 # Older totals from another source must not be continued.
-DATA_EPOCH = 6
+DATA_EPOCH = 8
 DEFAULT_MAX_GAP_SECONDS = 300
+
+_MONTH_FIELDS: tuple[str, ...] = (
+    "solar_month_kwh",
+    "grid_import_month_kwh",
+    "grid_export_month_kwh",
+    "battery_charge_month_kwh",
+    "battery_discharge_month_kwh",
+    "home_month_kwh",
+)
+
+
+def energy_reset_times(tz: tzinfo | None = None) -> tuple[datetime, datetime]:
+    """Return the local day and month boundaries used for ``last_reset``.
+
+    Both returned datetimes are UTC-aware so Home Assistant can compare them
+    with state timestamps regardless of the configured time zone.
+    """
+    zone = tz if isinstance(tz, tzinfo) else None
+    zone = zone or dt_util.DEFAULT_TIME_ZONE or UTC
+    now = datetime.now(zone)
+    day_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    month_start = day_start.replace(day=1)
+    return day_start.astimezone(UTC), month_start.astimezone(UTC)
 
 
 @dataclass(slots=True)
 class EnergyTotals:
-    """Cumulative energy values in kWh."""
+    """Day and month energy counters in kWh."""
 
     solar_kwh: float = 0.0
     grid_import_kwh: float = 0.0
@@ -58,6 +88,12 @@ class EnergyTotals:
     battery_charge_kwh: float = 0.0
     battery_discharge_kwh: float = 0.0
     home_kwh: float = 0.0
+    solar_month_kwh: float = 0.0
+    grid_import_month_kwh: float = 0.0
+    grid_export_month_kwh: float = 0.0
+    battery_charge_month_kwh: float = 0.0
+    battery_discharge_month_kwh: float = 0.0
+    home_month_kwh: float = 0.0
 
 
 @dataclass(slots=True)
@@ -75,6 +111,22 @@ class _EnergyState:
     # totals of one day, so the counter is offset + progress within the day.
     day: str | None = None
     day_last: dict[str, float] = field(default_factory=dict)
+    month: str | None = None
+    # Per-day measured values of the current month, used to accumulate the
+    # month counter when the source only reports day totals.
+    month_days: dict[str, dict[str, float]] = field(default_factory=dict)
+    # Lifetime counters (older Modbus firmware): baselines for the derived
+    # day/month deltas, persisted across restarts.
+    cum_day: str | None = None
+    cum_month: str | None = None
+    cum_day_start: dict[str, float] = field(default_factory=dict)
+    cum_month_start: dict[str, float] = field(default_factory=dict)
+    cum_last: dict[str, float] = field(default_factory=dict)
+    # Lifetime Home Load counter baseline for deriving the month value when
+    # the native HomeLoad month register is absent or corrupt.
+    home_lifetime_month: str | None = None
+    home_lifetime_start: float | None = None
+    home_last_lifetime: float | None = None
 
 
 @dataclass(slots=True, frozen=True)
@@ -88,8 +140,11 @@ class _Readings:
     home_w: float | None
 
 
-def _store_key(entry_id: str) -> str:
-    return f"{DOMAIN}.{entry_id}.energy"
+def _store_key(entry_id: str, device_key: str | None = None) -> str:
+    # Modbus holds several inverters in one entry.  Without device_key their
+    # cumulative counters would overwrite each other in the same store.
+    suffix = f".{device_key}" if device_key else ""
+    return f"{DOMAIN}.{entry_id}{suffix}.energy"
 
 
 def _as_float(value: Any) -> float | None:
@@ -124,10 +179,14 @@ class EnergyTracker:
         hass: HomeAssistant,
         entry_id: str,
         *,
+        device_key: str | None = None,
         max_gap_seconds: int = DEFAULT_MAX_GAP_SECONDS,
     ) -> None:
         self._store = Store(
-            hass, STORAGE_VERSION, _store_key(entry_id), atomic_writes=True
+            hass,
+            STORAGE_VERSION,
+            _store_key(entry_id, device_key),
+            atomic_writes=True,
         )
         self._state = _EnergyState()
         self._max_gap_seconds = max(1, int(max_gap_seconds))
@@ -160,16 +219,18 @@ class EnergyTracker:
         totals = data.get("totals")
         if isinstance(totals, dict):
             self._state.totals = EnergyTotals(
-                solar_kwh=_as_non_negative_float(totals.get("solar_kwh")),
-                grid_import_kwh=_as_non_negative_float(totals.get("grid_import_kwh")),
-                grid_export_kwh=_as_non_negative_float(totals.get("grid_export_kwh")),
-                battery_charge_kwh=_as_non_negative_float(
-                    totals.get("battery_charge_kwh")
-                ),
-                battery_discharge_kwh=_as_non_negative_float(
-                    totals.get("battery_discharge_kwh")
-                ),
-                home_kwh=_as_non_negative_float(totals.get("home_kwh")),
+                **{
+                    key: _as_non_negative_float(totals.get(key))
+                    for key in (
+                        "solar_kwh",
+                        "grid_import_kwh",
+                        "grid_export_kwh",
+                        "battery_charge_kwh",
+                        "battery_discharge_kwh",
+                        "home_kwh",
+                        *_MONTH_FIELDS,
+                    )
+                }
             )
 
         last_at = _as_float(data.get("last_at"))
@@ -181,7 +242,28 @@ class EnergyTracker:
         self._state.last_battery_w = _as_float(data.get("last_battery_w"))
         self._state.last_home_w = _as_float(data.get("last_home_w"))
         self._state.day = data.get("day") if isinstance(data.get("day"), str) else None
-        for name in ("day_last",):
+        self._state.month = (
+            data.get("month") if isinstance(data.get("month"), str) else None
+        )
+        self._state.cum_day = (
+            data.get("cum_day") if isinstance(data.get("cum_day"), str) else None
+        )
+        self._state.cum_month = (
+            data.get("cum_month") if isinstance(data.get("cum_month"), str) else None
+        )
+        self._state.home_lifetime_month = (
+            data.get("home_lifetime_month")
+            if isinstance(data.get("home_lifetime_month"), str)
+            else None
+        )
+        self._state.home_lifetime_start = _as_float(data.get("home_lifetime_start"))
+        self._state.home_last_lifetime = _as_float(data.get("home_last_lifetime"))
+        for name in (
+            "day_last",
+            "cum_day_start",
+            "cum_month_start",
+            "cum_last",
+        ):
             stored = data.get(name)
             if isinstance(stored, dict):
                 setattr(
@@ -193,6 +275,17 @@ class EnergyTracker:
                         if _as_float(value) is not None
                     },
                 )
+        stored_days = data.get("month_days")
+        if isinstance(stored_days, dict):
+            self._state.month_days = {
+                str(day): {
+                    str(key): float(value)
+                    for key, value in day_values.items()
+                    if _as_float(value) is not None
+                }
+                for day, day_values in stored_days.items()
+                if isinstance(day_values, dict)
+            }
         _LOGGER.debug(
             "Restored energy totals: solar=%.3f kWh, grid in=%.3f kWh, "
             "grid out=%.3f kWh, battery in=%.3f kWh, battery out=%.3f kWh, "
@@ -205,24 +298,142 @@ class EnergyTracker:
             self._state.totals.home_kwh,
         )
 
-    def update_day(self, day: str, values: Mapping[str, float]) -> EnergyTotals:
-        """Mirror the device's day totals (customer decision 2026-11-23).
+    def update_day(
+        self,
+        day: str,
+        values: Mapping[str, float],
+        *,
+        month_values: Mapping[str, float] | None = None,
+        home_total: float | None = None,
+    ) -> EnergyTotals:
+        """Mirror the device's day and month running totals.
 
-        ``deviceDataEnergy`` returns the running total of one day for one
-        device. The counters show exactly that value and therefore drop back to
-        ~0 at midnight; Home Assistant treats the drop as a meter reset and
-        keeps the long-term sum correct.
+        Both counters reset at a known boundary (local midnight / first of the
+        month) and are exposed with ``state_class=total`` + ``last_reset``, so
+        Home Assistant does not have to guess a reset from the drop size.
+        Without native month values the month counter is derived from the
+        lifetime Home Load counter (when available) or summed from the
+        measured day totals of the current month.
+        """
+        state = self._state
+        totals = state.totals
+        if not values and not month_values:
+            return totals
+        native = dict(month_values or {})
+        if home_total is not None and "home_month_kwh" not in native:
+            month = day[:7] if len(day) >= 7 else day
+            if state.home_lifetime_month != month:
+                state.home_lifetime_start = (
+                    state.home_last_lifetime
+                    if state.home_lifetime_month is not None
+                    and state.home_last_lifetime is not None
+                    else home_total
+                )
+                state.home_lifetime_month = month
+            state.home_last_lifetime = home_total
+            derived = max(0.0, home_total - (state.home_lifetime_start or 0.0))
+            native["home_month_kwh"] = derived
+        if values:
+            state.day = day
+            state.day_last = dict(values)
+            for key, value in values.items():
+                if hasattr(totals, key):
+                    setattr(totals, key, max(0.0, value))
+        for key, value in native.items():
+            if hasattr(totals, key):
+                setattr(totals, key, max(0.0, value))
+        if values:
+            self._accumulate_month(day, values, native=native)
+        return totals
+
+    def update_cumulative(self, day: str, values: Mapping[str, float]) -> EnergyTotals:
+        """Derive day and month deltas from lifetime counters.
+
+        Older IVGM8K firmware rejects the day/month registers but serves the
+        lifetime counters.  The baseline of each day/month is the last known
+        lifetime value before the boundary, persisted in storage so a restart
+        does not lose the current period's progress.
         """
         state = self._state
         totals = state.totals
         if not values:
             return totals
-        state.day = day
-        state.day_last = dict(values)
-        for key, value in values.items():
+        month = day[:7] if len(day) >= 7 else day
+        if state.cum_day != day:
+            state.cum_day_start = {
+                key: state.cum_last.get(key, value) for key, value in values.items()
+            }
+            state.cum_day = day
+        if state.cum_month != month:
+            state.cum_month_start = {
+                key: state.cum_last.get(key, value) for key, value in values.items()
+            }
+            state.cum_month = month
+        for key, raw in values.items():
+            current = float(raw)
+            day_start = state.cum_day_start.get(key)
+            if day_start is None or current < day_start:
+                day_start = current
+                state.cum_day_start[key] = current
+            month_start = state.cum_month_start.get(key)
+            if month_start is None or current < month_start:
+                month_start = current
+                state.cum_month_start[key] = current
             if hasattr(totals, key):
-                setattr(totals, key, max(0.0, value))
+                setattr(totals, key, max(0.0, current - day_start))
+            month_key = key.replace("_kwh", "_month_kwh")
+            if hasattr(totals, month_key):
+                setattr(totals, month_key, max(0.0, current - month_start))
+            state.cum_last[key] = current
         return totals
+
+    @property
+    def has_month_values(self) -> bool:
+        """True when the current month has at least one measured day value."""
+        return any(bool(values) for values in self._state.month_days.values())
+
+    def _accumulate_month(
+        self,
+        day: str,
+        values: Mapping[str, float],
+        *,
+        native: Mapping[str, float] | None = None,
+    ) -> None:
+        """Sum measured day totals of the current month per channel.
+
+        Channels with a native month counter (``native`` keys) keep the
+        device's value; the remaining channels are summed from the measured
+        day totals, so one missing month register does not blank the channel.
+        """
+        state = self._state
+        month = day[:7] if len(day) >= 7 else day
+        if state.month != month:
+            state.month = month
+            state.month_days = {}
+        state.month_days[day] = {
+            key: max(0.0, float(value)) for key, value in values.items()
+        }
+        totals = state.totals
+        for key in (
+            "solar_kwh",
+            "grid_import_kwh",
+            "grid_export_kwh",
+            "battery_charge_kwh",
+            "battery_discharge_kwh",
+            "home_kwh",
+        ):
+            month_key = key.replace("_kwh", "_month_kwh")
+            if native and month_key in native:
+                continue
+            parts = [
+                day_values[key]
+                for day_values in state.month_days.values()
+                if key in day_values
+            ]
+            if not parts:
+                continue
+            if hasattr(totals, month_key):
+                setattr(totals, month_key, math.fsum(parts))
 
     def update(
         self,
@@ -317,6 +528,7 @@ class EnergyTracker:
                     "battery_charge_kwh": self._state.totals.battery_charge_kwh,
                     "battery_discharge_kwh": self._state.totals.battery_discharge_kwh,
                     "home_kwh": self._state.totals.home_kwh,
+                    **{key: getattr(self._state.totals, key) for key in _MONTH_FIELDS},
                 },
                 "last_at": self._state.last_at,
                 "last_solar_w": self._state.last_solar_w,
@@ -326,13 +538,30 @@ class EnergyTracker:
                 "last_home_w": self._state.last_home_w,
                 "day": self._state.day,
                 "day_last": self._state.day_last,
+                "month": self._state.month,
+                "month_days": self._state.month_days,
+                "cum_day": self._state.cum_day,
+                "cum_month": self._state.cum_month,
+                "cum_day_start": self._state.cum_day_start,
+                "cum_month_start": self._state.cum_month_start,
+                "cum_last": self._state.cum_last,
+                "home_lifetime_month": self._state.home_lifetime_month,
+                "home_lifetime_start": self._state.home_lifetime_start,
+                "home_last_lifetime": self._state.home_last_lifetime,
             }
         )
 
     @classmethod
-    async def async_remove(cls, hass: HomeAssistant, entry_id: str) -> None:
-        """Delete the persisted totals of a removed config entry."""
-        store = Store(hass, STORAGE_VERSION, _store_key(entry_id), atomic_writes=True)
+    async def async_remove(
+        cls, hass: HomeAssistant, entry_id: str, *, device_key: str | None = None
+    ) -> None:
+        """Delete the persisted totals of an entry or one Modbus device."""
+        store = Store(
+            hass,
+            STORAGE_VERSION,
+            _store_key(entry_id, device_key),
+            atomic_writes=True,
+        )
         await store.async_remove()
 
     @staticmethod

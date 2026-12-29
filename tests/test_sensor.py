@@ -6,6 +6,7 @@ from datetime import timedelta
 from unittest.mock import AsyncMock, patch
 
 import pytest
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
     PERCENTAGE,
     UnitOfElectricCurrent,
@@ -23,10 +24,14 @@ from pytest_homeassistant_custom_component.common import (
 from custom_components.felicity_energy.api_cloud import (
     DemoFelicityApiClient,
     FelicityConnectionError,
+    FelicityNoDataError,
+    FelicityOpenApiDisabledError,
     FelicitySnapshot,
 )
 from custom_components.felicity_energy.const import (
     AUTH_MODE_DEMO,
+    AUTH_MODE_LOGIN,
+    CONF_ACCESS_TOKEN,
     CONF_AUTH_MODE,
     DOMAIN,
     SENSOR_BATTERY_CHARGE_ENERGY,
@@ -50,11 +55,14 @@ from custom_components.felicity_energy.const import (
     SENSOR_OPERATED_MODE,
     SENSOR_SOLAR_ENERGY,
     SENSOR_SOLAR_GENERATION_POWER,
+    SENSOR_SOLAR_MONTH_ENERGY,
 )
+from custom_components.felicity_energy.entity import sync_device_serial
 from custom_components.felicity_energy.open_api import (
     OPERATED_MODE_LABELS,
     DeviceWarn,
 )
+from custom_components.felicity_energy.sensor import SENSORS, FelicitySensor
 
 POWER_KEYS = (
     SENSOR_SOLAR_GENERATION_POWER,
@@ -161,6 +169,34 @@ async def test_all_sensors_are_created_with_units(hass) -> None:
     assert device is not None
     assert device.manufacturer == "Felicity Solar"
     assert device.serial_number == "DEMO-FELICITY-0001"
+
+
+@pytest.mark.asyncio
+async def test_plant_device_registers_with_set_identifiers(hass) -> None:
+    """The plant device must keep a set of identifiers (no tuple merge error)."""
+    entry = await _setup_demo_entry(hass)
+
+    device = dr.async_get(hass).async_get_device(
+        identifiers={(DOMAIN, f"{entry.entry_id}:demo:plant")}
+    )
+    assert device is not None
+    assert device.name == "Felicity Demo (plant)"
+
+
+@pytest.mark.asyncio
+async def test_stale_device_serial_is_corrected(hass) -> None:
+    """A stale registry serial must be replaced by the one the device reports."""
+    entry = await _setup_demo_entry(hass)
+    subentry = next(iter(entry.subentries.values()))
+    coordinator = entry.runtime_data.coordinators[subentry.subentry_id]
+    registry = dr.async_get(hass)
+    device = registry.async_get_device(identifiers={(DOMAIN, f"{entry.entry_id}:demo")})
+    assert device is not None
+    registry.async_update_device(device.id, serial_number="STALE")
+
+    sync_device_serial(hass, entry, subentry, coordinator)
+
+    assert registry.async_get(device.id).serial_number == "DEMO-FELICITY-0001"
 
 
 @pytest.mark.asyncio
@@ -383,3 +419,122 @@ async def test_unload_removes_entities(hass) -> None:
 
     state = hass.states.get(_entity_id(hass, entry, SENSOR_SOLAR_GENERATION_POWER))
     assert state is None or state.state == "unavailable"
+
+
+async def _setup_cloud_entry(
+    hass, client, *, entry_id: str, title: str
+) -> tuple[MockConfigEntry, bool]:
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title=title,
+        entry_id=entry_id,
+        data={CONF_AUTH_MODE: AUTH_MODE_LOGIN, CONF_ACCESS_TOKEN: "test-token"},
+        version=5,
+        subentries_data=[
+            {
+                "subentry_type": "plant",
+                "data": {
+                    "plant_id": "P1",
+                    "plant_name": title,
+                    "device_sn": "SN1",
+                    "device_model": "T-REX-50KHP3G01",
+                },
+                "title": title,
+                "unique_id": "P1",
+            }
+        ],
+    )
+    entry.add_to_hass(hass)
+    with patch(
+        "custom_components.felicity_energy.create_api_client",
+        return_value=client,
+    ):
+        result = await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+    return entry, result
+
+
+@pytest.mark.asyncio
+async def test_cloud_entry_loads_with_unavailable_entities_when_plant_reports_nothing(
+    hass,
+) -> None:
+    """A plant whose Open API answer has no live values must still load."""
+    client = AsyncMock()
+    client.async_get_snapshot.side_effect = FelicityNoDataError("no live values")
+    client.async_get_plant_totals.return_value = None
+    client.async_get_plant_day_energy.return_value = None
+    client.async_get_device_energy.return_value = None
+
+    entry, result = await _setup_cloud_entry(
+        hass, client, entry_id="cloud-no-data", title="My Home (50K)"
+    )
+
+    assert result is True
+    assert entry.state is ConfigEntryState.LOADED
+    coordinator = entry.runtime_data.coordinators[_subentry_id(entry)]
+    assert coordinator.last_update_success is False
+    solar = hass.states.get(_entity_id(hass, entry, SENSOR_SOLAR_GENERATION_POWER))
+    assert solar is not None
+    assert solar.state == "unavailable"
+
+    # When the inverter reports again, the next poll fills the entity in.
+    client.async_get_snapshot.side_effect = None
+    client.async_get_snapshot.return_value = FelicitySnapshot(solar_power_w=123.0)
+    await coordinator.async_refresh()
+    await hass.async_block_till_done()
+
+    solar = hass.states.get(_entity_id(hass, entry, SENSOR_SOLAR_GENERATION_POWER))
+    assert solar is not None
+    assert float(solar.state) == pytest.approx(123.0)
+
+
+@pytest.mark.asyncio
+async def test_cloud_entry_keeps_setup_retry_when_open_api_is_disabled(hass) -> None:
+    """A rejected Open API endpoint is a real error, not a quiet no-data state."""
+    client = AsyncMock()
+    client.async_get_snapshot.side_effect = FelicityOpenApiDisabledError("not enabled")
+    client.async_get_plant_totals.return_value = None
+    client.async_get_plant_day_energy.return_value = None
+    client.async_get_device_energy.return_value = None
+
+    entry, result = await _setup_cloud_entry(
+        hass, client, entry_id="cloud-disabled", title="Disabled plant"
+    )
+
+    assert result is False
+    assert entry.state is ConfigEntryState.SETUP_RETRY
+
+
+def test_day_and_month_energy_entities_use_total_with_last_reset() -> None:
+    """Day/month counters use total+last_reset; power-integration fallback does not."""
+    from datetime import UTC, datetime
+    from types import SimpleNamespace
+
+    from homeassistant.components.sensor import SensorStateClass
+
+    reset_day = datetime(2026, 12, 28, tzinfo=UTC)
+    reset_month = datetime(2026, 12, 1, tzinfo=UTC)
+    coordinator = SimpleNamespace(
+        data=FelicitySnapshot(
+            solar_energy_kwh=10.0,
+            solar_energy_month_kwh=300.0,
+            energy_reset_day=reset_day,
+            energy_reset_month=reset_month,
+        )
+    )
+    subentry = SimpleNamespace(subentry_id="s")
+
+    for key, expected_reset in (
+        (SENSOR_SOLAR_ENERGY, reset_day),
+        (SENSOR_SOLAR_MONTH_ENERGY, reset_month),
+    ):
+        description = next(d for d in SENSORS if d.key == key)
+        entity = FelicitySensor(coordinator, None, subentry, description)
+        assert entity.state_class == SensorStateClass.TOTAL
+        assert entity.last_reset == expected_reset
+
+    coordinator.data = FelicitySnapshot(solar_energy_kwh=10.0)
+    description = next(d for d in SENSORS if d.key == SENSOR_SOLAR_ENERGY)
+    entity = FelicitySensor(coordinator, None, subentry, description)
+    assert entity.state_class == SensorStateClass.TOTAL_INCREASING
+    assert entity.last_reset is None

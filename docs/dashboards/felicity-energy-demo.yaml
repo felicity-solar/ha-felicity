@@ -63,12 +63,10 @@ views:
             name: Netz (+ Bezug / − Einspeisung)
 
       ## ── 4. Energy totals – bar chart ───────────────────────────────────
-      - type: statistics-graph
+      - type: custom:felicity-energy-bar-card
         title: Strom (Tagesmengen)
         period: day
-        stat_types:
-          - change
-        chart_type: bar
+        periods: 7
         entities:
           - entity: sensor.felicity_energy_demo_solar_energy
             name: Solar PV

@@ -4,13 +4,13 @@ Custom Integration für **Felicity Solar** Hybrid-Wechselrichter und Batterien.
 Sie liest die Live-Werte über die Felicity Cloud und stellt elf Haupt-,
 sechzehn diagnostische Sensoren und einen Störungssensor bereit.
 
-Der aktuelle Stand läuft hybrid: Die Open API von Felicity (`/openApi/**`)
-speist die abgedeckten Leistungswerte (inklusive Netzleistung mit
-`ctPower`-Ersatz) und die diagnostischen Sensoren, die Legacy-Endpunkte auf
-`shine-api.felicitysolar.com` bleiben für `work_mode` und `last_reported`
-erhalten (der Live-Endpunkt `devicePowerData` liefert weder Laufzustand noch
-Geräte-Zeitstempel) sowie für den SoC-Rückfall (`0`/leeres `emsSoc` heißt
-„keine Batteriekommunikation") — siehe
+Der aktuelle Stand läuft hybrid: Die Open API von Felicity (`/openApi/**`) auf
+`open-api.felicitysolar.com` (International) bzw.
+`open-api-eu.felicitysolar.com` (Europe) speist die abgedeckten Leistungswerte
+(inklusive Netzleistung mit `ctPower`-Ersatz), die diagnostischen Sensoren sowie
+`work_mode` und `last_reported` (der Live-Endpunkt `devicePowerData` liefert
+weder Laufzustand noch Geräte-Zeitstempel) und den SoC-Rückfall (`0`/leeres
+`emsSoc` heißt „keine Batteriekommunikation") — siehe
 [API-Endpunkte](reference/api-endpoints.md).
 
 **Repository:** <https://github.com/felicity-solar/ha-felicity>
@@ -49,7 +49,7 @@ Der Hausverbrauch ist die Bilanz `PV + Netz − Batterie`.
     daraus abgeleitete Secret zusätzlich mit RSA. Gespeichert werden
     ausschließlich Access- und Refresh-Token, nie das Passwort.
 - **Automatisches Dashboard** – nach dem Einrichten wird ein Lovelace-Dashboard in der Sidebar erstellt (eines pro Konto, standardmäßig aktiv, in den Optionen abschaltbar); mit aktivierter Steuerung kommt eine vierte Ansicht dazu.
-- **Steuerung (standardmäßig aktiv)** – Betriebsmodus (select) und sechs schreibbare Grenzen (Netz-/Generator-SoC, max. Lade-/Entladestrom). Werte im Dashboard-Formular ändern und **Speichern** drücken; nur geänderte Felder gehen raus. Nur Master/Stand-alone, höchstens zwei Writes pro Minute, erst lesen, dann schreiben, Read-back nach 30 s.
+- **Steuerung (standardmäßig aktiv)** – Betriebsmodus (select) und sechs schreibbare Grenzen (Netz-/Generator-SoC, max. Lade-/Entladestrom) für Cloud- und lokale TCP-Geräte. Werte im Dashboard-Formular ändern und **Speichern** drücken; nur geänderte Felder gehen raus. Nur Master/Stand-alone, höchstens zwei Writes pro Minute, erst lesen, dann schreiben, Read-back nach 30 s.
 - **Schneller Temperatur-Verlauf** – es wird nur der jüngste `deviceDataHistory`-Datensatz geladen (`pageSize=1`); die Temperaturen antworten in unter einer Sekunde statt einen ganzen Tag zu laden.
 - **Keine erfundenen Nullwerte.** Fehlt ein Messwert, wird der Sensor `unknown`. Schlägt der Abruf fehl, werden **alle** Sensoren `unavailable` – niemals `0 W` oder `0 %`.
 - **Erneute Anmeldung**, wenn der Token nicht mehr erneuerbar ist; zusätzlich **Neu konfigurieren** im Drei-Punkte-Menü, um jederzeit neu anzumelden.

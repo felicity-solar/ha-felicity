@@ -8,12 +8,12 @@ Guidelines for humans and AI agents working in this repository.
 - Domain: `felicity_energy`
 - Type: Home Assistant custom integration (HACS-compatible)
 - Language: Python 3.13, asyncio, aiohttp
-- Data source: Felicity Cloud (`cloud_polling`)
-- Current version: `0.19.1`
+- Data sources: Felicity Cloud and local Modbus TCP (`local_polling`)
+- Current version: `0.20.0`
 
-The integration is read-only by default. Writable entities
-(`select`/`number`) are opt-in via the `enable_controls` option and follow the
-rules in §3.6. Account passwords are never stored.
+Writable entities (`select`/`number`) are on by default and follow the
+rules in §3.6; only an explicit `enable_controls: false` removes them.
+Account passwords are never stored.
 
 ## 2. Repository layout
 

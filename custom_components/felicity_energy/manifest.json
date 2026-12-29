@@ -5,11 +5,10 @@
     "@felicity-solar"
   ],
   "config_flow": true,
-  "dependencies": [],
   "documentation": "https://felicity-solar.github.io/ha-felicity/how-to/setup/",
   "integration_type": "device",
-  "iot_class": "cloud_polling",
+  "iot_class": "local_polling",
   "issue_tracker": "https://github.com/felicity-solar/ha-felicity/issues",
-  "requirements": [],
-  "version": "0.19.1"
+  "requirements": ["modbus-connection[tmodbus]==4.12.4"],
+  "version": "0.20.0"
 }

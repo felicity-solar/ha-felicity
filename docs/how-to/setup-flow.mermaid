@@ -1,19 +1,34 @@
 ```mermaid
 flowchart TD
     A[Start: Settings → Devices & Services → Add Integration] --> B[Search & select "Felicity Energy"]
-    B --> C[One dialog: server, authentication method, e-mail & password]
-    C -->|Demo mode| E[Create demo entry with simulated values]
-    C -->|Sign in| F{Credentials valid?}
+    B --> C{Connection type}
+    C -->|Felicity Cloud| D[Cloud login dialog: server, login method, e-mail & password]
+    D --> F{Credentials valid?}
     F -->|No| G[Show error: invalid_auth / cannot_connect / no_data / api_error / server_upgrade_required]
-    G --> C
+    G --> D
     F -->|Yes| H[Store tokens; list the plants of the account]
     H --> I{How many plants?}
     I -->|none| J[Abort: no devices found]
     I -->|exactly one| S[Plant selected automatically]
     I -->|two or more| K[Select plants]
-    S --> M[Integration created, sensors available]
-    K --> M
-    E --> M
+    C -->|Local TCP| G0{Verified register profile registered?}
+    G0 -->|No| G1[Show error: no_verified_profiles — the device form stays closed]
+    G1 --> C
+    G0 -->|Yes| T[Per inverter: IP address, port, plant name, unit, device name]
+    T --> U[Read the device once and match the register profile]
+    U --> V{Profile unique and reachable?}
+    V -->|No| W[Show error on the field: invalid_host / invalid_port / invalid_unit_id / endpoint_taken / modbus_cannot_connect / modbus_profile_unmatched / no_verified_profiles]
+    W --> T
+    V -->|Yes| X{Add another device?}
+    X -->|Yes| T
+    X -->|No| Y[Confirmation step lists the merged plants]
+    S --> D2{Aggregated dashboard?}
+    K --> D2
+    D2 -->|yes| O[One overview dashboard for all plants]
+    D2 -->|no| N[No aggregated dashboard]
+    O --> M[Integration created, sensors available]
+    N --> M
+    Y --> M
     M --> Q[Home Assistant asks for name & area in its own dialog]
     M --> R[Per-plant dashboards appear in the sidebar]
     Q --> P[Use sensors in Energy Dashboard]
@@ -25,4 +40,5 @@ flowchart TD
     style P fill:#c8e6c9
     style G fill:#ffcdd2
     style J fill:#ffcdd2
+    style W fill:#ffcdd2
 ```

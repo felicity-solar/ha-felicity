@@ -8,6 +8,7 @@ edit_uri: edit/main/
 
 exclude_docs: |
   superpowers/
+  MODBUS_DESIGN.md
 
 theme:
   name: material

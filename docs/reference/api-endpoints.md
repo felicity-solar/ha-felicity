@@ -52,7 +52,7 @@ the `server_upgrade_required` error instead of claiming the password was wrong
 Felicity serves the API from two nodes. The config flow asks for the node before
 the credentials and stores it as `server`:
 
-| Node (`server`) | Login / refresh | Data calls |
+| Node (`server`) | Login / refresh and `/openApi/**` data calls | Legacy host |
 | --- | --- | --- |
 | `international` (default) — `SERVER_INTERNATIONAL` | `open-api.felicitysolar.com` — `OPEN_API_BASE_URL` | `shine-api.felicitysolar.com` — `DEFAULT_API_BASE_URL` |
 | `europe` — `SERVER_EUROPE` | `open-api-eu.felicitysolar.com` — `EU_OPEN_API_BASE_URL` | `shine-api-eu.felicitysolar.com` — `EU_API_BASE_URL` |
@@ -63,13 +63,13 @@ the International hosts, because `resolve_server()` falls back to it.
 
 | Host | Used for |
 | --- | --- |
-| data host — `api_base_url` | the documented `/openApi/data/**`, `/openApi/devices/**` and `/openApi/plants/**` calls (the entry stores it as `open_api_data_base_url`) |
-| Open API host — `open_api_base_url` | `POST /openApi/sec/login` and `POST /openApi/sec/refreshToken` |
+| Open API host — `open_api_base_url` | all `/openApi/**` calls: `POST /openApi/sec/login`, `POST /openApi/sec/refreshToken` and every `/openApi/data/**`, `/openApi/devices/**`, `/openApi/plants/**` data call (stored as `open_api_data_base_url`) |
+| legacy host — `api_base_url` | retired `/device/**` and `/plant/**` endpoints; kept only for backwards compatibility |
 
-Login and refresh run on the node's `open-api` host, every data call on its
-`shine-api` host. Since 2026-12-08 this is the only allowed API: Felicity
-withdrew the legacy `/device/**` and `/plant/**` endpoints ("Home Assistant can
-only use the API on this document").
+Since 2026-12-24 (customer decision) every `/openApi/**` call uses the node's
+`open-api` host for both International and Europe. Since 2026-12-08 this is the
+only allowed API: Felicity withdrew the legacy `/device/**` and `/plant/**`
+endpoints ("Home Assistant can only use the API on this document").
 
 ---
 
@@ -78,8 +78,8 @@ only use the API on this document").
 Login, token refresh, `devicePowerData`, `deviceDataBasic`, `deviceSetting`,
 `deviceDataWarn`, `deviceDataHistory` (temperatures, running state and report
 timestamp), `plants/list`, `devices/list`, `plantPowerData` and
-`plantDataEnergy`. Login and token refresh are the only calls on `open-api`;
-everything else runs on the node's data host.
+`plantDataEnergy`. All of these calls, including login and token refresh, run
+on the node's `open-api` host.
 
 ### `POST /openApi/sec/login` — login (`open-api`)
 

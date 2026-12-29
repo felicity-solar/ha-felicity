@@ -17,6 +17,7 @@ from custom_components.felicity_energy.controls import (
     WriteRejected,
     WriteThrottled,
 )
+from custom_components.felicity_energy.device_ref import DeviceRef
 from custom_components.felicity_energy.open_api import (
     OPERATED_MODE_LABELS,
     DeviceRole,
@@ -529,3 +530,59 @@ async def test_single_write_allows_a_stop_above_the_reported_start() -> None:
     )
 
     assert client.writes == [("SN1", {"genAutoExitChargeSoc": 80})]
+
+
+class FakeRefRouter:
+    """Minimal RefWriteRouter for one profile-backed device."""
+
+    def __init__(self) -> None:
+        self.written: list[tuple[str, str, object]] = []
+
+    def supports_writes(self, ref: DeviceRef) -> bool:
+        return ref.profile == "ivgm8k_v1"
+
+    def settings_for(self, ref: DeviceRef) -> SettingParams:
+        return SettingParams(
+            ranges={
+                "gridAutoStartChargeSoc": SettingRange(min_value=0, max_value=100),
+            }
+        )
+
+    async def async_encode(self, ref: DeviceRef, key: str, value: object) -> object:
+        return value
+
+    async def async_read_current(self, ref: DeviceRef, key: str) -> object:
+        return 0
+
+    async def async_write_raw(self, ref: DeviceRef, key: str, raw: object) -> None:
+        self.written.append((ref.device_key, key, raw))
+
+
+@pytest.mark.asyncio
+async def test_local_tcp_ref_without_hub_uses_the_modbus_router() -> None:
+    """A local TCP device has no hub_name and still writes via its profile."""
+    router = FakeRefRouter()
+    controller = DeviceWriteController(
+        FakeClient(), modbus_router=router, time_source=Clock()
+    )
+    ref = DeviceRef(
+        plant_id="P1",
+        device_key="tcp-sub",
+        hub_name=None,
+        unit_id=1,
+        profile="ivgm8k_v1",
+        device_sn=None,
+        host="192.168.1.10",
+        port=502,
+    )
+
+    assert controller.supports_writes_for(ref) is True
+    settings = controller.settings_for_ref(ref)
+    assert settings.ranges["gridAutoStartChargeSoc"].max_value == 100
+
+    await controller.async_write_number_for("grid_auto_start_charge_soc", 45, ref=ref)
+    assert router.written == [("tcp-sub", "grid_auto_start_charge_soc", 45)]
+
+    cloud = DeviceRef("P1", "cloud-sub", None, None, None, None)
+    assert controller.supports_writes_for(cloud) is False
+    assert controller.settings_for_ref(cloud).ranges == {}

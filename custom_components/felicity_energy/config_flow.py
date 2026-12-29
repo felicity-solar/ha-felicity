@@ -2,15 +2,19 @@
 
 from __future__ import annotations
 
+import json
 import logging
+import math
 from collections.abc import Mapping
-from typing import Any
+from typing import Any, Final
 
 import voluptuous as vol
 from homeassistant.config_entries import (
+    SOURCE_RECONFIGURE,
     ConfigEntry,
     ConfigFlow,
     ConfigFlowResult,
+    ConfigSubentry,
     ConfigSubentryData,
     ConfigSubentryFlow,
     OptionsFlow,
@@ -37,7 +41,9 @@ from .api_cloud import (
     FelicityClientConfig,
     FelicityClientUpgradeRequired,
     FelicityConnectionError,
+    FelicityError,
     FelicityNoDataError,
+    FelicityOpenApiDisabledError,
     LoginResult,
     PlantCandidate,
     async_login,
@@ -46,16 +52,26 @@ from .api_cloud import (
 from .const import (
     AUTH_MODE_DEMO,
     AUTH_MODE_LOGIN,
-    AUTH_MODES,
+    AUTH_MODE_MODBUS,
     CONF_ACCESS_TOKEN,
     CONF_API_BASE_URL,
     CONF_AUTH_MODE,
+    CONF_CONNECTION,
     CONF_CREATE_DASHBOARD,
+    CONF_DEVICE_SN,
     CONF_ENABLE_CONTROLS,
     CONF_GRID_POWER_SIGN,
+    CONF_MODBUS_DEVICE_NAME,
+    CONF_MODBUS_DEVICE_SUB_TYPE,
+    CONF_MODBUS_DEVICE_TYPE,
+    CONF_MODBUS_HOST,
+    CONF_MODBUS_PORT,
+    CONF_MODBUS_PROFILE,
+    CONF_MODBUS_UNIT_ID,
     CONF_OPEN_API_BASE_URL,
     CONF_OPEN_API_DATA_BASE_URL,
     CONF_PASSWORD,
+    CONF_PLANT_ID,
     CONF_REF_TOKEN_EXPIRES_AT,
     CONF_REFRESH_TOKEN,
     CONF_SCAN_INTERVAL,
@@ -63,6 +79,10 @@ from .const import (
     CONF_TOKEN_EXPIRES_AT,
     CONF_USERNAME,
     CONFIG_FLOW_VERSION,
+    CONNECTION_CLOUD,
+    CONNECTION_LOCAL_TCP,
+    CONNECTION_MODES,
+    DEFAULT_MODBUS_PORT,
     DEFAULT_SCAN_INTERVAL,
     DEFAULT_SERVER,
     DOMAIN,
@@ -71,21 +91,68 @@ from .const import (
     MAX_SCAN_INTERVAL,
     MIN_SCAN_INTERVAL,
     SERVERS,
+    SUBENTRY_MODBUS_DEVICE,
     SUBENTRY_PLANT,
     account_fingerprint,
     node_code,
     resolve_server,
 )
+from .modbus_device import FelicityModbusDevice
+from .modbus_profiles import (
+    ProfileTrialRead,
+    UnsupportedModbusProfileError,
+    get_profile,
+    match_profile_id_by_device_class,
+)
+from .modbus_subentry import endpoint_label as _tcp_endpoint
+from .modbus_subentry import endpoint_taken
+from .modbus_subentry import plant_groups as _tcp_plant_groups
+from .modbus_subentry import plant_id as _tcp_plant_id
+from .modbus_tcp_link import TcpUnitPool
 
 _LOGGER = logging.getLogger(__name__)
 
-CONF_PLANTS = "plants"
+_ROLE_NAMES: Final[Mapping[int, str]] = {
+    0: "standalone",
+    1: "slave",
+    2: "master",
+}
 
-AUTH_MODE_SELECTOR = SelectSelector(
+
+def _role_value(role: Any) -> str:
+    """Serialise a ``DeviceRole`` for the setup dialog without guessing."""
+    if role is None:
+        return "unknown"
+    try:
+        return _ROLE_NAMES.get(int(role), "unknown")
+    except (TypeError, ValueError):
+        return "unknown"
+
+
+CONF_PLANTS = "plants"
+CONF_LOGIN_METHOD = "login_method"
+CONF_TCP_ADD_ANOTHER = "add_another"
+CONF_TCP_EDIT = "edit"
+PLANT_NAME = "plant_name"
+CONF_MODBUS_DEVICE_MODEL = "device_model"
+
+# The only credential Felicity issues for the cloud data API. Kept as a
+# selector so the dialog names the method explicitly, like the mock-up.
+LOGIN_METHODS: Final = ("open_api",)
+
+CONNECTION_SELECTOR = SelectSelector(
     SelectSelectorConfig(
-        options=list(AUTH_MODES),
+        options=list(CONNECTION_MODES),
+        mode="list",
+        translation_key="connection",
+    )
+)
+
+LOGIN_METHOD_SELECTOR = SelectSelector(
+    SelectSelectorConfig(
+        options=list(LOGIN_METHODS),
         mode="dropdown",
-        translation_key="auth_mode",
+        translation_key="login_method",
     )
 )
 
@@ -144,9 +211,30 @@ async def _async_validate_plants(
     for plant in plants:
         try:
             await client.async_get_plant_snapshot(plant.plant_id, plant.device_sn)
+        except FelicityOpenApiDisabledError as err:
+            # The mandatory live endpoint is rejected: this plant can never
+            # deliver data, so setup must stop with the API error.
+            _LOGGER.warning(
+                "Could not read plant %s during setup: %s",
+                plant.plant_id,
+                type(err).__name__,
+            )
+            return _error_key(err)
+        except FelicityNoDataError:
+            # The Open API answered, but the inverter currently reports no
+            # live values (offline, asleep, or between uploads). That is a
+            # temporary state, not a broken configuration: create the entry so
+            # the coordinator can pick the values up when the device reports
+            # again. Its entities stay unavailable/unknown until then; no
+            # values are invented here.
+            _LOGGER.info(
+                "Plant %s has no live readings right now; setup continues and "
+                "its entities stay unavailable until the device reports",
+                plant.plant_id,
+            )
         except Exception as err:
-            # Auth, connection and no-data failures used to collapse into
-            # "no_data", which claimed the login succeeded. Keep them apart.
+            # Auth, connection and API failures must stay apart from the
+            # temporary "no reading yet" case above.
             _LOGGER.warning(
                 "Could not read plant %s during setup: %s",
                 plant.plant_id,
@@ -184,6 +272,171 @@ def _error_key(err: Exception) -> str:
     return "unknown"
 
 
+def _verified_profile_ids() -> tuple[str, ...]:
+    """Public profile ids: verified profiles only, never simulated samples."""
+    from .modbus_profiles import VERIFIED_PROFILES
+
+    return tuple(sorted(VERIFIED_PROFILES))
+
+
+def _modbus_error_key(err: Exception) -> str:
+    """Map a Modbus trial-read exception to a stable translation key."""
+    from modbus_connection.exceptions import ModbusExceptionError
+
+    if isinstance(err, UnsupportedModbusProfileError):
+        return "unsupported_profile"
+    if isinstance(err, FelicityNoDataError):
+        return "no_modbus_data"
+    if isinstance(err, FelicityConnectionError):
+        # The link layer maps a missing YAML hub to a connection error too,
+        # but config flow needs the more actionable "configure a hub" message.
+        message = str(err).lower()
+        if "not configured" in message or "no get_hub" in message:
+            return "modbus_hub_missing"
+        return "cannot_connect"
+    if isinstance(err, ModbusExceptionError):
+        # The device answered and refused a register block: the endpoint is
+        # reachable, the register map is not the one this profile expects.
+        return "modbus_register_rejected"
+    if isinstance(err, FelicityError):
+        return "modbus_unit_mismatch"
+    return "unknown"
+
+
+def _as_whole_number(value: Any) -> int | None:
+    """Parse a number field without inventing a value.
+
+    Home Assistant's ``NumberSelector`` hands the flow a float (``502.0`` for
+    the port field), so a plain ``int(str(value))`` would reject the form's own
+    default. Only whole numbers pass; a fractional or non-numeric value stays
+    ``None`` instead of being rounded.
+    """
+    if isinstance(value, bool):
+        return None
+    try:
+        number = float(str(value).strip())
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(number) or not number.is_integer():
+        return None
+    return int(number)
+
+
+def _as_port(value: Any) -> int | None:
+    """Parse a TCP port, returning None for anything outside 1..65535."""
+    port = _as_whole_number(value)
+    return port if port is not None and 1 <= port <= 65535 else None
+
+
+def _as_unit(value: Any) -> int | None:
+    """Parse a Modbus unit id, returning None outside 1..247."""
+    unit = _as_whole_number(value)
+    return unit if unit is not None and 1 <= unit <= 247 else None
+
+
+def _tcp_device_subentry(
+    plant_id: str, device: Mapping[str, Any]
+) -> ConfigSubentryData:
+    """Build one device subentry from a trial-read device dict."""
+    host = str(device.get(CONF_MODBUS_HOST) or "").strip()
+    port = int(device.get(CONF_MODBUS_PORT) or DEFAULT_MODBUS_PORT)
+    unit = int(device.get(CONF_MODBUS_UNIT_ID) or 1)
+    label = _tcp_endpoint(device)
+    name = str(device.get(CONF_MODBUS_DEVICE_NAME) or "").strip()
+    model = device.get(CONF_MODBUS_DEVICE_MODEL)
+    title = name or (f"{model} ({label})" if model else label)
+    return ConfigSubentryData(
+        subentry_type=SUBENTRY_MODBUS_DEVICE,
+        data={
+            CONF_PLANT_ID: plant_id,
+            CONF_MODBUS_HOST: host,
+            CONF_MODBUS_PORT: port,
+            CONF_MODBUS_UNIT_ID: unit,
+            CONF_MODBUS_PROFILE: device.get(CONF_MODBUS_PROFILE),
+            CONF_MODBUS_DEVICE_TYPE: device.get(CONF_MODBUS_DEVICE_TYPE),
+            CONF_MODBUS_DEVICE_SUB_TYPE: device.get(CONF_MODBUS_DEVICE_SUB_TYPE),
+            CONF_MODBUS_DEVICE_NAME: title,
+            CONF_DEVICE_SN: device.get(CONF_DEVICE_SN),
+            CONF_MODBUS_DEVICE_MODEL: model,
+        },
+        title=title,
+        unique_id=f"modbus|{host}|{port}|unit|{unit}",
+    )
+
+
+async def _async_tcp_trial_read(
+    host: str, port: int, unit_id: int
+) -> tuple[str | None, str, dict[str, Any]]:
+    """Read one endpoint and return the verified profile that identifies it.
+
+    Every verified profile is tried; the device-class registers select the
+    register table and the model prefix remains a fallback.  Nothing is
+    guessed: no match, no profile.  The role reported here is diagnostics only
+    and never authorises a write.
+    """
+    profiles = _verified_profile_ids()
+    if not profiles:
+        return "no_verified_profiles", "", {}
+    pool = TcpUnitPool()
+    reads: list[ProfileTrialRead] = []
+    identities: dict[str, dict[str, Any]] = {}
+    answered = False
+    first_error: Exception | None = None
+    try:
+        for profile_id in profiles:
+            try:
+                profile = get_profile(profile_id)
+                unit = await pool.async_get_unit(host, port, unit_id)
+                device = FelicityModbusDevice(unit, profile=profile)
+                await device.async_update()
+            except Exception as err:  # a profile that cannot read is skipped
+                first_error = first_error or err
+                continue
+            answered = True
+            snapshot = device.to_snapshot()
+            if not snapshot.has_any_value:
+                continue
+            device_type, device_sub_type = device.device_class_codes()
+            reads.append(
+                ProfileTrialRead(
+                    profile_id=profile_id,
+                    model=snapshot.device_model,
+                    device_type=device_type,
+                    device_sub_type=device_sub_type,
+                )
+            )
+            identities[profile_id] = {
+                CONF_DEVICE_SN: snapshot.device_sn,
+                CONF_MODBUS_DEVICE_MODEL: snapshot.device_model,
+                CONF_MODBUS_DEVICE_TYPE: device_type,
+                CONF_MODBUS_DEVICE_SUB_TYPE: device_sub_type,
+                "_role": device.verified_role(),
+            }
+    finally:
+        await pool.async_close()
+
+    profile_id, reason = match_profile_id_by_device_class(reads)
+    if profile_id is None:
+        if reason == "unsupported_class":
+            return "modbus_device_class_unsupported", "", {}
+        if answered:
+            return "modbus_profile_unmatched", "", {}
+        if isinstance(first_error, FelicityConnectionError):
+            # The cloud wording of ``cannot_connect`` would hide the endpoint.
+            return "modbus_cannot_connect", "", {}
+        if isinstance(first_error, FelicityError):
+            return _modbus_error_key(first_error), "", {}
+        if first_error is not None:
+            # A device that answers with a Modbus exception is reachable; say
+            # so instead of blaming the connection.
+            key = _modbus_error_key(first_error)
+            return ("cannot_connect" if key == "unknown" else key), "", {}
+        return "no_modbus_data", "", {}
+    identity = identities[profile_id]
+    identity[CONF_DEVICE_SN] = identity.get(CONF_DEVICE_SN) or f"{host}:{port}"
+    return None, profile_id, identity
+
+
 class FelicityConfigFlow(ConfigFlow, domain=DOMAIN):
     """Handle the UI setup of Felicity Energy."""
 
@@ -199,26 +452,78 @@ class FelicityConfigFlow(ConfigFlow, domain=DOMAIN):
         self._plants: dict[str, PlantCandidate] = {}
         self._selected_plants: list[str] = []
         self._plant_form_errors: dict[str, str] = {}
+        # Local TCP setup accumulates one dict per trial-read inverter.
+        self._tcp_devices: list[dict[str, Any]] = []
+        self._tcp_draft: dict[str, Any] = {}
 
     # -- user ---------------------------------------------------------------
 
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """One dialog: node, authentication mode and credentials.
+        """Ask where the data comes from.
 
-        The customer asked for the node, the login method and the credentials in
-        the same form (2026-12-08) instead of two dialogs. Home Assistant cannot
-        hide fields dynamically, so the credential fields stay visible for the
-        demo mode and are simply optional there.
+        Customer mock-up 2026-12-14: the connection type decides the rest of the
+        dialog. Home Assistant cannot hide fields dynamically, so the cloud
+        credentials moved to their own step: a local TCP user never sees an
+        e-mail or password field, and neither is required there.
         """
+        # On a fresh install no config entry exists yet, so Home Assistant does
+        # not call async_setup. Register the custom dialog assets when the first
+        # setup step is opened so a browser reload picks up the custom UI.
+        from . import _async_register_frontend
+
+        await _async_register_frontend(self.hass)
+
+        errors: dict[str, str] = {}
+        connection = CONNECTION_CLOUD
+
+        if user_input is not None:
+            # Preview environments still create their demo entry through this
+            # step by posting ``auth_mode`` only; the dialog never offers it.
+            if str(user_input.get(CONF_AUTH_MODE) or "") == AUTH_MODE_DEMO:
+                return self._async_create_demo_entry()
+
+            connection = str(user_input.get(CONF_CONNECTION) or CONNECTION_CLOUD)
+            if connection not in CONNECTION_MODES:
+                connection = CONNECTION_CLOUD
+            if connection == CONNECTION_LOCAL_TCP:
+                # The missing prerequisite belongs here, before the five-field
+                # device form: without a verified register profile the trial
+                # read cannot succeed, so the device form could only fail
+                # (``_async_tcp_trial_read`` returns ``no_verified_profiles``
+                # without touching the network).
+                if not _verified_profile_ids():
+                    errors["base"] = "no_verified_profiles"
+                else:
+                    return await self.async_step_tcp_device()
+            else:
+                self._auth_mode = AUTH_MODE_LOGIN
+                return await self.async_step_cloud_login()
+
+        return self.async_show_form(
+            step_id="user",
+            # ``extra`` only lets the hidden ``auth_mode: demo`` through, which
+            # the PR provisioner posts to this step (scripts/pr-infra/
+            # provision_ha.py); the dialog itself renders the connection only.
+            data_schema=vol.Schema(
+                {
+                    vol.Required(
+                        CONF_CONNECTION, default=connection
+                    ): CONNECTION_SELECTOR,
+                },
+                extra=vol.ALLOW_EXTRA,
+            ),
+            errors=errors,
+        )
+
+    async def async_step_cloud_login(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Collect the cloud node, login method and credentials."""
         errors: dict[str, str] = {}
 
         if user_input is not None:
-            self._auth_mode = str(user_input.get(CONF_AUTH_MODE) or AUTH_MODE_LOGIN)
-            if self._auth_mode == AUTH_MODE_DEMO:
-                return self._async_create_demo_entry()
-
             server = str(user_input.get(CONF_SERVER) or DEFAULT_SERVER)
             self._server = server if server in SERVERS else DEFAULT_SERVER
             username = str(user_input.get(CONF_USERNAME) or "").strip()
@@ -234,17 +539,17 @@ class FelicityConfigFlow(ConfigFlow, domain=DOMAIN):
                     errors["base"] = _error_key(err)
 
         return self.async_show_form(
-            step_id="user",
+            step_id="cloud_login",
             data_schema=vol.Schema(
                 {
                     vol.Required(CONF_SERVER, default=self._server): SERVER_SELECTOR,
-                    vol.Required(CONF_AUTH_MODE, default=self._auth_mode): (
-                        AUTH_MODE_SELECTOR
-                    ),
-                    vol.Optional(CONF_USERNAME, default=""): TextSelector(
+                    vol.Required(
+                        CONF_LOGIN_METHOD, default=LOGIN_METHODS[0]
+                    ): LOGIN_METHOD_SELECTOR,
+                    vol.Required(CONF_USERNAME, default=""): TextSelector(
                         TextSelectorConfig(type=TextSelectorType.EMAIL)
                     ),
-                    vol.Optional(CONF_PASSWORD, default=""): TextSelector(
+                    vol.Required(CONF_PASSWORD, default=""): TextSelector(
                         TextSelectorConfig(type=TextSelectorType.PASSWORD)
                     ),
                 }
@@ -269,6 +574,236 @@ class FelicityConfigFlow(ConfigFlow, domain=DOMAIN):
                     unique_id="demo",
                 )
             ],
+        )
+
+    # -- local TCP (the integration owns the connection) ---------------------
+
+    async def async_step_tcp_device(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Collect one inverter endpoint and the plant it belongs to.
+
+        One device per dialog: Home Assistant forms cannot add rows. The
+        description lists what has been added and which plants will merge,
+        which is the part of the mock-up a form can carry.
+        """
+        errors: dict[str, str] = {}
+        draft = self._tcp_draft
+
+        if user_input is not None:
+            if str(user_input.get(CONF_CONNECTION) or "") == CONNECTION_CLOUD:
+                return await self.async_step_user()
+            host = str(user_input.get(CONF_MODBUS_HOST) or "").strip()
+            plant_name = str(user_input.get(PLANT_NAME) or "").strip()
+            device_name = str(user_input.get(CONF_MODBUS_DEVICE_NAME) or "").strip()
+            port = _as_port(user_input.get(CONF_MODBUS_PORT))
+            unit_id = _as_unit(user_input.get(CONF_MODBUS_UNIT_ID))
+            if (
+                not host
+                or "/" in host
+                or "://" in host
+                or any(char.isspace() for char in host)
+            ):
+                errors[CONF_MODBUS_HOST] = "invalid_host"
+            if port is None:
+                errors[CONF_MODBUS_PORT] = "invalid_port"
+            if unit_id is None:
+                errors[CONF_MODBUS_UNIT_ID] = "invalid_unit_id"
+            if not plant_name:
+                errors[PLANT_NAME] = "required"
+            if (
+                not errors
+                and port is not None
+                and unit_id is not None
+                and endpoint_taken(self._tcp_pending_entry(), host, port, unit_id)
+            ):
+                errors["base"] = "endpoint_taken"
+            if not errors and port is not None and unit_id is not None:
+                error, profile_id, identity = await _async_tcp_trial_read(
+                    host, port, unit_id
+                )
+                if error is not None:
+                    errors["base"] = error
+                else:
+                    self._tcp_devices.append(
+                        {
+                            CONF_MODBUS_HOST: host,
+                            CONF_MODBUS_PORT: port,
+                            CONF_MODBUS_UNIT_ID: unit_id,
+                            CONF_MODBUS_PROFILE: profile_id,
+                            PLANT_NAME: plant_name,
+                            CONF_MODBUS_DEVICE_NAME: device_name,
+                            CONF_DEVICE_SN: identity.get(CONF_DEVICE_SN),
+                            CONF_MODBUS_DEVICE_MODEL: identity.get(
+                                CONF_MODBUS_DEVICE_MODEL
+                            ),
+                        }
+                    )
+                    self._tcp_draft = {}
+                    return await self.async_step_tcp_add_another()
+            self._tcp_draft = draft = {
+                CONF_MODBUS_HOST: host,
+                CONF_MODBUS_PORT: port if port is not None else "",
+                CONF_MODBUS_UNIT_ID: unit_id if unit_id is not None else 1,
+                PLANT_NAME: plant_name,
+                CONF_MODBUS_DEVICE_NAME: device_name,
+            }
+
+        return self.async_show_form(
+            step_id="tcp_device",
+            data_schema=vol.Schema(
+                {
+                    vol.Required(
+                        CONF_CONNECTION, default=CONNECTION_LOCAL_TCP
+                    ): CONNECTION_SELECTOR,
+                    vol.Required(
+                        CONF_MODBUS_HOST, default=str(draft.get(CONF_MODBUS_HOST, ""))
+                    ): TextSelector(),
+                    vol.Required(
+                        CONF_MODBUS_PORT,
+                        default=draft.get(CONF_MODBUS_PORT) or DEFAULT_MODBUS_PORT,
+                    ): NumberSelector(
+                        NumberSelectorConfig(
+                            min=1, max=65535, step=1, mode=NumberSelectorMode.BOX
+                        )
+                    ),
+                    vol.Required(
+                        PLANT_NAME, default=str(draft.get(PLANT_NAME, ""))
+                    ): TextSelector(),
+                    vol.Optional(
+                        CONF_MODBUS_UNIT_ID, default=draft.get(CONF_MODBUS_UNIT_ID, 1)
+                    ): NumberSelector(
+                        NumberSelectorConfig(
+                            min=1, max=247, step=1, mode=NumberSelectorMode.BOX
+                        )
+                    ),
+                    vol.Optional(
+                        CONF_MODBUS_DEVICE_NAME,
+                        default=str(draft.get(CONF_MODBUS_DEVICE_NAME, "")),
+                    ): TextSelector(),
+                }
+            ),
+            errors=errors,
+            description_placeholders={
+                "devices": self._tcp_device_summary(),
+                "plants": self._tcp_plant_summary(),
+            },
+        )
+
+    async def async_step_tcp_add_another(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Ask whether another endpoint should be added."""
+        if user_input is not None:
+            if user_input.get(CONF_TCP_ADD_ANOTHER, True):
+                return await self.async_step_tcp_device()
+            return await self.async_step_tcp_confirm()
+
+        return self.async_show_form(
+            step_id="tcp_add_another",
+            data_schema=vol.Schema(
+                {vol.Optional(CONF_TCP_ADD_ANOTHER, default=True): BooleanSelector()}
+            ),
+            description_placeholders={
+                "devices": self._tcp_device_summary(),
+                "plants": self._tcp_plant_summary(),
+            },
+        )
+
+    async def async_step_tcp_confirm(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Show the merged plants and create the entry."""
+        if not self._tcp_devices:
+            return self.async_abort(reason="modbus_no_devices")
+        if user_input is not None:
+            if user_input.get(CONF_TCP_EDIT):
+                return await self.async_step_tcp_device()
+            return await self._async_create_tcp_entry()
+
+        groups = _tcp_plant_groups(self._tcp_devices)
+        devices_payload = [
+            {
+                "name": name,
+                "members": [
+                    {
+                        "endpoint": _tcp_endpoint(member),
+                        "device_name": str(member.get(CONF_MODBUS_DEVICE_NAME) or ""),
+                        "profile": str(member.get(CONF_MODBUS_PROFILE) or ""),
+                    }
+                    for member in members
+                ],
+            }
+            for _key, name, members in groups
+        ]
+        return self.async_show_form(
+            step_id="tcp_confirm",
+            data_schema=vol.Schema(
+                {vol.Optional(CONF_TCP_EDIT, default=False): BooleanSelector()}
+            ),
+            description_placeholders={
+                "plants": self._tcp_plant_summary(),
+                "devices": self._tcp_device_summary(),
+                "devices_json": json.dumps(devices_payload, ensure_ascii=False),
+            },
+        )
+
+    def _tcp_device_summary(self) -> str:
+        """One line per endpoint for the form description."""
+        return "\n".join(
+            f"{_tcp_endpoint(device)} · {device.get(PLANT_NAME)}"
+            for device in self._tcp_devices
+        )
+
+    def _tcp_plant_summary(self) -> str:
+        """Merged plant view, mirroring the mock-up preview."""
+        return "\n".join(
+            f"{name}: " + ", ".join(_tcp_endpoint(member) for member in members)
+            for _key, name, members in _tcp_plant_groups(self._tcp_devices)
+        )
+
+    def _tcp_pending_entry(self) -> Any:
+        """A dict-like view of the pending entry for duplicate checks."""
+        pending = type("_Pending", (), {})()
+        pending.subentries = {
+            f"pending_{index}": ConfigSubentryData(
+                subentry_type=SUBENTRY_MODBUS_DEVICE,
+                data=dict(device),
+                title=_tcp_endpoint(device),
+                unique_id=f"pending|{index}",
+            )
+            for index, device in enumerate(self._tcp_devices)
+        }
+        return pending
+
+    async def _async_create_tcp_entry(self) -> ConfigFlowResult:
+        """Create one entry with a plant subentry per merged name."""
+        groups = _tcp_plant_groups(self._tcp_devices)
+        taken: set[str] = set()
+        subentries: list[ConfigSubentryData] = []
+        for _key, name, members in groups:
+            plant_id = _tcp_plant_id(name, taken)
+            taken.add(plant_id)
+            subentries.append(
+                ConfigSubentryData(
+                    subentry_type=SUBENTRY_PLANT,
+                    data={CONF_PLANT_ID: plant_id, PLANT_NAME: name},
+                    title=name,
+                    unique_id=plant_id,
+                )
+            )
+            subentries.extend(
+                _tcp_device_subentry(plant_id, member) for member in members
+            )
+
+        endpoints = sorted({_tcp_endpoint(device) for device in self._tcp_devices})
+        await self.async_set_unique_id("modbus|tcp|" + "|".join(endpoints))
+        self._abort_if_unique_id_configured()
+        title = groups[0][1] if len(groups) == 1 else "Felicity Energy (Local TCP)"
+        return self.async_create_entry(
+            title=title,
+            data={CONF_AUTH_MODE: AUTH_MODE_MODBUS},
+            subentries=subentries,
         )
 
     # -- login mode (email + password → Open API token pair) -----------------
@@ -415,6 +950,27 @@ class FelicityConfigFlow(ConfigFlow, domain=DOMAIN):
                 key=lambda item: (item.plant_name or "", item.plant_id),
             )
         ]
+        plants_payload = [
+            {
+                "plant_id": plant.plant_id,
+                "plant_name": plant.plant_name or plant.plant_id,
+                "device_count": plant.device_count,
+                "is_parallel": plant.is_parallel,
+                "devices": [
+                    {
+                        "device_sn": item.device_sn,
+                        "model": item.model,
+                        "role": _role_value(item.role),
+                        "device_type": item.device_type,
+                    }
+                    for item in plant.devices
+                ],
+            }
+            for plant in sorted(
+                self._plants.values(),
+                key=lambda item: (item.plant_name or "", item.plant_id),
+            )
+        ]
         return self.async_show_form(
             step_id="plants",
             data_schema=vol.Schema(
@@ -430,6 +986,9 @@ class FelicityConfigFlow(ConfigFlow, domain=DOMAIN):
                 }
             ),
             errors=errors,
+            description_placeholders={
+                "plants_json": json.dumps(plants_payload, ensure_ascii=False)
+            },
         )
 
     # -- completion ---------------------------------------------------------
@@ -507,7 +1066,9 @@ class FelicityConfigFlow(ConfigFlow, domain=DOMAIN):
         """Re-enter credentials for an existing entry (three-dot menu)."""
         entry = self._get_reconfigure_entry()
         previous_mode = str(entry.data.get(CONF_AUTH_MODE, AUTH_MODE_LOGIN))
-        if previous_mode == AUTH_MODE_DEMO:
+        if previous_mode in (AUTH_MODE_DEMO, AUTH_MODE_MODBUS):
+            # A Modbus entry has no credentials; hub name is its identity and
+            # cannot be edited in place. Devices/plants are managed as subentries.
             return self.async_abort(reason="reconfigure_not_supported")
         self._reauth_entry = entry
         self._base_data = dict(entry.data)
@@ -524,7 +1085,7 @@ class FelicityConfigFlow(ConfigFlow, domain=DOMAIN):
         self._reauth_entry = entry
         self._base_data = dict(entry.data)
         previous_mode = str(entry.data.get(CONF_AUTH_MODE, AUTH_MODE_LOGIN))
-        if previous_mode == AUTH_MODE_DEMO:
+        if previous_mode in (AUTH_MODE_DEMO, AUTH_MODE_MODBUS):
             return self.async_abort(reason="reauth_not_supported")
         self._auth_mode = AUTH_MODE_LOGIN
         return await self.async_step_reauth_confirm()
@@ -551,7 +1112,12 @@ class FelicityConfigFlow(ConfigFlow, domain=DOMAIN):
     def async_get_supported_subentry_types(
         cls, config_entry: ConfigEntry
     ) -> dict[str, type[ConfigSubentryFlow]]:
-        """One subentry type: a plant."""
+        """Plant subentries for all entries; devices for Modbus hubs only."""
+        if str(config_entry.data.get(CONF_AUTH_MODE, "")) == AUTH_MODE_MODBUS:
+            return {
+                SUBENTRY_PLANT: FelicityModbusPlantSubentryFlow,
+                SUBENTRY_MODBUS_DEVICE: FelicityModbusDeviceSubentryFlow,
+            }
         return {SUBENTRY_PLANT: FelicityPlantSubentryFlow}
 
     # -- options ------------------------------------------------------------
@@ -652,6 +1218,212 @@ class FelicityPlantSubentryFlow(ConfigSubentryFlow):
                 }
             ),
             errors=errors,
+        )
+
+
+class FelicityModbusPlantSubentryFlow(ConfigSubentryFlow):
+    """Add a plant to an existing local-TCP entry."""
+
+    async def async_step_user(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Collect a plant name; devices are grouped under it by name."""
+        errors: dict[str, str] = {}
+        entry = self._get_entry()
+        configured_names = {
+            str(sub.data.get(PLANT_NAME) or "").strip().casefold()
+            for sub in entry.subentries.values()
+            if sub.subentry_type == SUBENTRY_PLANT
+        }
+        taken_ids = {
+            str(sub.data.get(CONF_PLANT_ID) or "")
+            for sub in entry.subentries.values()
+            if sub.subentry_type == SUBENTRY_PLANT
+        }
+        if user_input is not None:
+            name = str(user_input.get(PLANT_NAME) or "").strip()
+            if not name:
+                errors[PLANT_NAME] = "required"
+            elif name.casefold() in configured_names:
+                errors[PLANT_NAME] = "already_configured"
+            if not errors:
+                plant_id = _tcp_plant_id(name, taken_ids)
+                return self.async_create_entry(
+                    title=name,
+                    data={CONF_PLANT_ID: plant_id, PLANT_NAME: name},
+                    unique_id=f"tcp|plant|{plant_id}",
+                )
+
+        return self.async_show_form(
+            step_id="user",
+            data_schema=vol.Schema({vol.Required(PLANT_NAME): TextSelector()}),
+            errors=errors,
+        )
+
+
+class FelicityModbusDeviceSubentryFlow(ConfigSubentryFlow):
+    """Add or reconfigure one inverter on the local TCP connection."""
+
+    def _existing_subentry(self) -> ConfigSubentry | None:
+        """The subentry being reconfigured, or None when adding a new one."""
+        if self.source != SOURCE_RECONFIGURE:
+            return None
+        return self._get_reconfigure_subentry()
+
+    def _plant_ids(self, entry: ConfigEntry) -> list[str]:
+        return sorted(
+            {
+                str(sub.data.get(CONF_PLANT_ID) or "")
+                for sub in entry.subentries.values()
+                if sub.subentry_type == SUBENTRY_PLANT
+            }
+            - {""}
+        )
+
+    def _device_schema(self, entry: ConfigEntry) -> vol.Schema:
+        plant_ids = self._plant_ids(entry)
+        return vol.Schema(
+            {
+                vol.Required(CONF_MODBUS_HOST, default=""): TextSelector(),
+                vol.Required(
+                    CONF_MODBUS_PORT, default=DEFAULT_MODBUS_PORT
+                ): NumberSelector(
+                    NumberSelectorConfig(
+                        min=1, max=65535, step=1, mode=NumberSelectorMode.BOX
+                    )
+                ),
+                vol.Required(
+                    CONF_PLANT_ID, default=plant_ids[0] if plant_ids else ""
+                ): SelectSelector(
+                    SelectSelectorConfig(options=plant_ids, mode="dropdown")
+                ),
+                vol.Optional(CONF_MODBUS_UNIT_ID, default=1): NumberSelector(
+                    NumberSelectorConfig(
+                        min=1, max=247, step=1, mode=NumberSelectorMode.BOX
+                    )
+                ),
+                vol.Optional(CONF_MODBUS_DEVICE_NAME, default=""): TextSelector(),
+            }
+        )
+
+    async def _async_process(
+        self, user_input: dict[str, Any], *, step_id: str, reconfigure: bool
+    ) -> ConfigFlowResult:
+        errors: dict[str, str] = {}
+        entry = self._get_entry()
+        plant_ids = self._plant_ids(entry)
+        existing = self._existing_subentry() if reconfigure else None
+        exclude = existing.subentry_id if existing is not None else ""
+
+        host = str(user_input.get(CONF_MODBUS_HOST) or "").strip()
+        name = str(user_input.get(CONF_MODBUS_DEVICE_NAME) or "").strip()
+        plant_id = str(user_input.get(CONF_PLANT_ID) or "")
+        port = _as_port(user_input.get(CONF_MODBUS_PORT))
+        unit_id = _as_unit(user_input.get(CONF_MODBUS_UNIT_ID))
+        if (
+            not host
+            or "/" in host
+            or "://" in host
+            or any(char.isspace() for char in host)
+        ):
+            errors[CONF_MODBUS_HOST] = "invalid_host"
+        if port is None:
+            errors[CONF_MODBUS_PORT] = "invalid_port"
+        if unit_id is None:
+            errors[CONF_MODBUS_UNIT_ID] = "invalid_unit_id"
+        if not plant_id or plant_id not in plant_ids:
+            errors[CONF_PLANT_ID] = "required"
+        if (
+            not errors
+            and port is not None
+            and unit_id is not None
+            and endpoint_taken(entry, host, port, unit_id, exclude=exclude)
+        ):
+            errors["base"] = "endpoint_taken"
+        if not errors and port is not None and unit_id is not None:
+            error, profile_id, identity = await _async_tcp_trial_read(
+                host, port, unit_id
+            )
+            if error is not None:
+                errors["base"] = error
+            else:
+                subentry = _tcp_device_subentry(
+                    plant_id,
+                    {
+                        CONF_MODBUS_HOST: host,
+                        CONF_MODBUS_PORT: port,
+                        CONF_MODBUS_UNIT_ID: unit_id,
+                        CONF_MODBUS_PROFILE: profile_id,
+                        CONF_MODBUS_DEVICE_NAME: name,
+                        CONF_DEVICE_SN: identity.get(CONF_DEVICE_SN),
+                        CONF_MODBUS_DEVICE_MODEL: identity.get(
+                            CONF_MODBUS_DEVICE_MODEL
+                        ),
+                    },
+                )
+                if existing is not None:
+                    # ``async_update_and_abort`` reloads through the update
+                    # listener with the new endpoint and title.
+                    return self.async_update_and_abort(
+                        entry,
+                        existing,
+                        title=subentry["title"],
+                        data_updates=subentry["data"],
+                        unique_id=subentry["unique_id"],
+                    )
+                return self.async_create_entry(
+                    title=subentry["title"],
+                    data=subentry["data"],
+                    unique_id=subentry["unique_id"],
+                )
+
+        return self.async_show_form(
+            step_id=step_id, data_schema=self._device_schema(entry), errors=errors
+        )
+
+    async def async_step_user(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Add a device to the existing local-TCP entry."""
+        entry = self._get_entry()
+        if not self._plant_ids(entry):
+            return self.async_abort(reason="modbus_source_device_missing")
+        if not _verified_profile_ids():
+            # Abort instead of showing a five-field form that could only answer
+            # ``no_verified_profiles`` after a trial read that never runs.
+            return self.async_abort(reason="no_verified_profiles")
+        if user_input is not None:
+            return await self._async_process(
+                user_input, step_id="user", reconfigure=False
+            )
+        return self.async_show_form(
+            step_id="user", data_schema=self._device_schema(entry)
+        )
+
+    async def async_step_reconfigure(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Reconfigure an existing device, excluding its own endpoint."""
+        entry = self._get_entry()
+        if not self._plant_ids(entry):
+            return self.async_abort(reason="modbus_source_device_missing")
+        if user_input is not None:
+            return await self._async_process(
+                user_input, step_id="reconfigure", reconfigure=True
+            )
+        subentry = self._get_reconfigure_subentry()
+        suggested = {
+            CONF_MODBUS_HOST: subentry.data.get(CONF_MODBUS_HOST),
+            CONF_MODBUS_PORT: subentry.data.get(CONF_MODBUS_PORT),
+            CONF_PLANT_ID: subentry.data.get(CONF_PLANT_ID),
+            CONF_MODBUS_UNIT_ID: subentry.data.get(CONF_MODBUS_UNIT_ID),
+            CONF_MODBUS_DEVICE_NAME: subentry.data.get(CONF_MODBUS_DEVICE_NAME),
+        }
+        return self.async_show_form(
+            step_id="reconfigure",
+            data_schema=self.add_suggested_values_to_schema(
+                self._device_schema(entry), suggested
+            ),
         )
 
 

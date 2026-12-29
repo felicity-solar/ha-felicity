@@ -25,6 +25,7 @@ def _make_client(session, token, device_sn, plant_id, base_url) -> FelicityApiCl
     config = FelicityClientConfig(
         auth_mode=AUTH_MODE_LOGIN,
         api_base_url=base_url,
+        open_api_data_base_url=base_url,
         access_token=token,
         device_sn=device_sn,
         plant_id=plant_id,

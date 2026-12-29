@@ -1,19 +1,34 @@
 ```mermaid
 flowchart TD
     A[Start: Einstellungen → Geräte & Dienste → Integration hinzufügen] --> B[Suchen & "Felicity Energy" auswählen]
-    B --> C[Ein Dialog: Server, Anmeldeverfahren, E-Mail & Passwort]
-    C -->|Demo-Modus| E[Demo-Eintrag mit simulierten Werten anlegen]
-    C -->|Anmelden| F{Zugangsdaten gültig?}
+    B --> C{Verbindungsart}
+    C -->|Felicity Cloud| D[Cloud-Anmeldung: Server, Anmeldeverfahren, E-Mail & Passwort]
+    D --> F{Zugangsdaten gültig?}
     F -->|Nein| G[Fehler anzeigen: invalid_auth / cannot_connect / no_data / api_error / server_upgrade_required]
-    G --> C
+    G --> D
     F -->|Ja| H[Tokens speichern; Anlagen des Kontos laden]
     H --> I{Wie viele Anlagen?}
     I -->|keine| J[Abbruch: kein Gerät gefunden]
     I -->|genau eine| S[Anlage automatisch übernommen]
     I -->|zwei oder mehr| K[Anlagen wählen]
-    S --> M[Integration angelegt, Sensoren verfügbar]
-    K --> M
-    E --> M
+    C -->|Lokales TCP| G0{Verifiziertes Registerprofil registriert?}
+    G0 -->|Nein| G1[Fehler anzeigen: no_verified_profiles — das Geräteformular bleibt geschlossen]
+    G1 --> C
+    G0 -->|Ja| T[Pro Wechselrichter: IP-Adresse, Port, Anlagenname, Unit, Gerätename]
+    T --> U[Gerät einmal lesen und Registerprofil zuordnen]
+    U --> V{Profil eindeutig und erreichbar?}
+    V -->|Nein| W[Fehler am Feld: invalid_host / invalid_port / invalid_unit_id / endpoint_taken / modbus_cannot_connect / modbus_profile_unmatched / no_verified_profiles]
+    W --> T
+    V -->|Ja| X{Weiteres Gerät hinzufügen?}
+    X -->|Ja| T
+    X -->|Nein| Y[Bestätigungsschritt listet die zusammengefassten Anlagen]
+    S --> D2{Aggregiertes Dashboard?}
+    K --> D2
+    D2 -->|ja| O[Ein Übersichts-Dashboard über alle Anlagen]
+    D2 -->|nein| N[Kein aggregiertes Dashboard]
+    O --> M[Integration angelegt, Sensoren verfügbar]
+    N --> M
+    Y --> M
     M --> Q[Home Assistant fragt im eigenen Dialog nach Name & Bereich]
     M --> R[Je Anlage ein Dashboard in der Sidebar]
     Q --> P[Sensoren im Energie-Dashboard nutzen]
@@ -25,4 +40,5 @@ flowchart TD
     style P fill:#c8e6c9
     style G fill:#ffcdd2
     style J fill:#ffcdd2
+    style W fill:#ffcdd2
 ```

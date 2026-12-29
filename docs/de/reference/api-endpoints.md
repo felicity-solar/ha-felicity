@@ -53,7 +53,7 @@ Fehler `server_upgrade_required`, statt ein falsches Passwort zu behaupten
 Felicity bedient die API über zwei Knoten. Der Config Flow fragt den Knoten vor
 den Zugangsdaten ab und speichert ihn als `server`:
 
-| Knoten (`server`) | Login / Refresh | Datenaufrufe |
+| Knoten (`server`) | Login / Refresh und `/openApi/**`-Datenaufrufe | Legacy-Host |
 | --- | --- | --- |
 | `international` (Standard) — `SERVER_INTERNATIONAL` | `open-api.felicitysolar.com` — `OPEN_API_BASE_URL` | `shine-api.felicitysolar.com` — `DEFAULT_API_BASE_URL` |
 | `europe` — `SERVER_EUROPE` | `open-api-eu.felicitysolar.com` — `EU_OPEN_API_BASE_URL` | `shine-api-eu.felicitysolar.com` — `EU_API_BASE_URL` |
@@ -64,13 +64,14 @@ die internationalen Hosts, weil `resolve_server()` darauf zurückfällt.
 
 | Host | Verwendung |
 | --- | --- |
-| Daten-Host — `api_base_url` | die dokumentierten `/openApi/data/**`-, `/openApi/devices/**`- und `/openApi/plants/**`-Aufrufe (im Entry als `open_api_data_base_url`) |
-| Open-API-Host — `open_api_base_url` | `POST /openApi/sec/login` und `POST /openApi/sec/refreshToken` |
+| Open-API-Host — `open_api_base_url` | alle `/openApi/**`-Aufrufe: `POST /openApi/sec/login`, `POST /openApi/sec/refreshToken` sowie `/openApi/data/**`, `/openApi/devices/**` und `/openApi/plants/**` (im Entry als `open_api_data_base_url`) |
+| Legacy-Host — `api_base_url` | eingestellte `/device/**`- und `/plant/**`-Endpunkte; nur noch für Abwärtskompatibilität |
 
-Login und Refresh laufen auf dem `open-api`-Host des Knotens, jeder Datenaufruf
-auf seinem `shine-api`-Host. Seit dem 08.12.2026 ist das die einzige erlaubte
-API: Felicity hat die Legacy-Endpunkte `/device/**` und `/plant/**`
-zurückgezogen („Home Assistant can only use the API on this document").
+Seit dem 24.12.2026 (Kundenentscheidung) laufen alle `/openApi/**`-Aufrufe für
+International und Europe auf dem `open-api`-Host des Knotens. Seit dem
+08.12.2026 ist das die einzige erlaubte API: Felicity hat die Legacy-Endpunkte
+`/device/**` und `/plant/**` zurückgezogen („Home Assistant can only use the
+API on this document").
 
 ---
 
@@ -79,7 +80,8 @@ zurückgezogen („Home Assistant can only use the API on this document").
 Login, Token-Refresh, `devicePowerData`, `deviceDataBasic`, `deviceSetting`,
 `deviceDataWarn`, `deviceDataHistory` (Temperaturen, Laufzustand und
 Meldezeitpunkt), `plants/list`, `devices/list`, `plantPowerData` und
-`plantDataEnergy`. Login und Refresh sind die einzigen Aufrufe auf `open-api`.
+`plantDataEnergy`. Alle diese Aufrufe, einschließlich Login und Token-Refresh,
+laufen auf dem `open-api`-Host des Knotens.
 
 ### `POST /openApi/sec/login` — Login (`open-api`)
 

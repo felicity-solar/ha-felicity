@@ -1,10 +1,14 @@
+<p align="center">
+  <img src="custom_components/felicity_energy/brand/icon.png" alt="Felicity Solar" width="96">
+</p>
+
 # Felicity Energy for Home Assistant
 
 Custom integration for **Felicity Solar** hybrid inverters and batteries.
-It reads live values from the Felicity Cloud and provides eleven main plus
-sixteen diagnostic sensors and a problem binary sensor. Optionally — on by
-default, switchable in the options — it writes device settings (operating mode,
-SOC and current limits) to a master or stand-alone inverter.
+It reads live values from the Felicity Cloud or directly over local Modbus TCP
+and provides main, diagnostic, `problem` and `alarm` sensors. On by default —
+switchable in the options — it writes device settings (operating mode, SOC and
+current limits) to a master or stand-alone inverter.
 
 Every value comes from the documented Open API (`/openApi/**`) on the node the
 account lives on: the power values (including grid power with the `ctPower`
@@ -20,6 +24,37 @@ this document").
 
 ---
 
+## Data sources
+
+The integration supports two data sources, selected in the setup flow:
+
+- **Felicity Cloud** — sign in with the Open API password issued for your
+  account. One config entry per account, one plant subentry per plant.
+- **Local TCP** — enter each inverter's IP address, port, Modbus unit (1 by
+  default) and plant name directly in the dialog; the integration owns the
+  connection (one socket per `host:port`), so **no YAML `modbus` hub is
+  needed**. Devices that share a plant name are merged into one plant. The
+  register profile is matched from the model the device reports; only verified
+  profiles are offered. Missing measurements stay `unknown` (never `0`).
+  Writes use the same guards as the cloud path (read-before-write, verified
+  role, two writes/minute/device, profile ranges, read-back). Cloud remains
+  fully supported; the manifest's `local_polling` IoT class is a compromise
+  for the hybrid integration.
+
+The `set_settings` service targets a device with `device_key` (Modbus) or
+`plant_id` (cloud). Modbus entries require `device_key`; cloud entries keep
+their existing `plant_id` behaviour.
+
+The verified-profile registry currently contains `ivgm8k_v1` (see
+[`docs/MODBUS_REGISTER_MAP.md`](docs/MODBUS_REGISTER_MAP.md)). A model that
+matches no verified profile (or several) reports `modbus_profile_unmatched`
+instead of guessing a register layout; if the registry is empty the local TCP
+dialog aborts with `no_verified_profiles`.
+
+See `docs/MODBUS_DESIGN.md` and `docs/MODBUS_REGISTER_MAP.md` for details.
+
+---
+
 ## Sensors
 
 | Sensor | Unit | Device Class | State Class |
@@ -29,19 +64,22 @@ this document").
 | Battery charge/discharge power | `W` | `power` | `measurement` |
 | Grid import/export power | `W` | `power` | `measurement` |
 | House load | `W` | `power` | `measurement` |
-| Solar energy | `kWh` | `energy` | `total_increasing` |
-| Grid import energy | `kWh` | `energy` | `total_increasing` |
-| Grid export energy | `kWh` | `energy` | `total_increasing` |
-| Battery charge energy | `kWh` | `energy` | `total_increasing` |
-| Battery discharge energy | `kWh` | `energy` | `total_increasing` |
-| Home consumption energy | `kWh` | `energy` | `total_increasing` |
+| Solar energy | `kWh` | `energy` | `total` / `total_increasing` |
+| Grid import energy | `kWh` | `energy` | `total` / `total_increasing` |
+| Grid export energy | `kWh` | `energy` | `total` / `total_increasing` |
+| Battery charge energy | `kWh` | `energy` | `total` / `total_increasing` |
+| Battery discharge energy | `kWh` | `energy` | `total` / `total_increasing` |
+| Home consumption energy | `kWh` | `energy` | `total` / `total_increasing` |
 
 The house load is the device-reported home load (`meterPower`); grid power
 comes from `acTtlInpower`, with the external CT as the fallback.
 
-The six energy sensors are integrated from the power values and stored
-persistently. They can be used directly in the Energy Dashboard.
-Home consumption is the balance `PV + grid − battery`.
+Day and month energy counters use the device-reported registers whenever the
+profile declares them (`total` with a daily/monthly `last_reset`); when no
+native counter is available, the six totals are integrated from power and
+persisted as `total_increasing`. They can be used directly in the Energy
+Dashboard. For cloud-only installations, home consumption is the balance
+`PV + grid − battery`; local Modbus reads the Home Load counter directly.
 
 The names in the table are the translated entity names (without the device name
 Home Assistant prepends when displaying them).
@@ -73,7 +111,9 @@ then create one `select` and six `number` entities per plant:
 | `number.…_maximaler_entladestrom` | Maximum discharge current (A) |
 
 The dashboard offers the **Controls** view for this: change values, then press
-**Save**. All changed fields are sent in **one** request.
+**Save**. All changed fields are sent in **one** request. Local TCP devices use
+the same card and rules; a plant with several inverters gets one Controls view
+per writable device, each targeting its `device_key`.
 
 The integration follows the rules confirmed by the customer:
 
@@ -94,7 +134,9 @@ The device itself supplies the mode labels (`deviceSetting/params`). If it does
 not answer, the confirmed profile for T-REX/IVGM applies; without either, the
 `select` is omitted and a notice with model and serial number appears under
 **Settings → Repairs**, so the profile can be added. The number entities remain
-available.
+available. For local TCP the verified register profile supplies the ranges and
+mode labels; IVGM8K uses the single-unit `standalone` role because its protocol
+document has no role register.
 
 Control commands to a master affect the entire master-slave group.
 
@@ -104,12 +146,14 @@ Control commands to a master affect the entire master-slave group.
 
 - **Polling** via the HA `DataUpdateCoordinator` (default 60 s, configurable
   30–900 s).
-- **Two authentication modes** — no account password is stored:
-  - **Demo** — deterministic simulation, no credentials needed.
-  - **Account** — sign in with your Felicity Cloud e-mail address and password.
-    The login runs over TLS and the second step additionally RSA-encrypts the
-    derived secret; only the resulting access and refresh tokens are stored,
-    never the password.
+- **Cloud login or local Modbus TCP** — no account password is stored:
+  - **Felicity Cloud** — sign in with your Felicity Cloud e-mail address and
+    password. The login runs over TLS and the second step additionally
+    RSA-encrypts the derived secret; only the resulting access and refresh
+    tokens are stored, never the password.
+  - **Local TCP** — read inverters directly over Modbus TCP without a YAML hub.
+  - **Demo** — deterministic simulation for compatibility/provisioning; it is
+    not offered in the setup dialog and never activates automatically.
 - **Automatic dashboard** — when setting up an account, a Lovelace dashboard is
   created in the sidebar (one per account, enabled by default, switchable in
   the options).
@@ -166,25 +210,21 @@ restart Home Assistant.
 
 ## Setup
 
-Both modes start with the same dialog: **Server**, **authentication method**,
-and — for the account mode — e-mail address and password.
-
-### Demo mode
-
-1. Add integration → pick **Server** (any), keep the method on
-   **Demo mode (simulated values, no credentials)** → **Submit**. The credential
-   fields stay empty.
-
-All sensors are created immediately with simulated values. Demo mode **never**
-activates automatically when the cloud connection fails.
+Setup asks for the **connection type** (**Felicity Cloud** or **Local TCP**)
+first. The cloud credentials follow in a second dialog, so only the fields of
+the chosen path are shown: **Server**, **login method**, e-mail address and
+password. Demo entries (simulated values, no credentials) are created by the
+preview provisioning automation, not through the setup dialog — and demo mode
+**never** activates automatically when the cloud connection fails.
 
 ### Felicity Cloud account (production)
 
-1. Add integration → in the dialog:
+1. Add integration → **Connection type: Felicity Cloud** → **Submit**. The
+   login dialog then asks for:
    - **Server**: the cloud node your account is registered on —
      **International** (default: `open-api.felicitysolar.com`) or **Europe**
      (`open-api-eu.felicitysolar.com`).
-   - **Authentication method**: sign-in with e-mail and password.
+   - **Login method**: sign-in with e-mail and password.
    - **E-mail address** and **Password** (`https://shine.felicitysolar.com`),
      plus the **Open API password** Felicity issues for the account — the
      FSolar app password is rejected by the API (see
@@ -194,12 +234,31 @@ activates automatically when the cloud connection fails.
 3. **Select plants** follows — and is skipped when the account has exactly one
    plant, which is then taken automatically. A plant without an identifiable
    master or stand-alone inverter is not offered; an account without such a
-   plant stops with a clear message.
-4. **Aggregated dashboard**: answer once whether one overview dashboard for all
-   plants of the account should be created (default on); each plant also gets
-   its own dashboard.
-5. Home Assistant then shows its **"Name and assign"** dialog: name and area —
+   plant stops with a clear message. Each plant line names the plant size
+   (device count, `master/slave` when parallel) as reported by `devices/list`.
+4. Home Assistant then shows its **"Name and assign"** dialog: name and area —
    Home Assistant's own logic, not the integration's.
+
+### Local Modbus TCP
+
+1. Add integration → **Connection type: Local TCP** → **Submit**. No YAML
+   `modbus` hub is required. The verified register profile `ivgm8k_v1`
+   (IVGM8K, see [`docs/MODBUS_REGISTER_MAP.md`](docs/MODBUS_REGISTER_MAP.md))
+   ships with the integration; while no verified profile is registered at all,
+   this first dialog already answers `no_verified_profiles` and the device form
+   stays closed.
+2. Per inverter enter **IP address**, **port** (502 by default), **plant name**
+   (same name = same plant), optional **Modbus unit** (1 by default) and
+   optional device name. Wrong input is reported on the field
+   (`invalid_host`, `invalid_port`, `invalid_unit_id`); an address pair that an
+   existing entry already uses is rejected with `endpoint_taken`.
+3. The dialog reads the device once and matches the register profile from the
+   reported model. A model without a unique verified profile reports
+   `modbus_profile_unmatched` (or `no_verified_profiles` when none is
+   registered) instead of guessing. An unreachable address reports
+   `modbus_cannot_connect`.
+4. Answer **Add another device?** for further inverters; the confirmation step
+   lists the merged plants before the entry is created.
 
 > **Token lifetime:** set by the cloud, currently about three weeks. The
 > integration refreshes the token automatically 60 s before it expires. Only a
@@ -222,8 +281,9 @@ views, plus a fourth when controls are enabled:
 - **Diagnostics:** device model, status, collector serial number, operating
   mode (setting), the four SOC limits and both current limits as gauges. This
   view is read-only.
-- **Controls** (only with the option): operating mode and the six writable
-  limits, with the rules from the section above.
+- **Controls** (with the option): operating mode and the six writable limits,
+  with the rules from the section above. Local TCP devices get the same
+  editable card (one Controls view per writable device).
 
 The dashboard can be enabled or disabled via **Configure → "Create a dashboard
 in the sidebar for this account"**. Details:

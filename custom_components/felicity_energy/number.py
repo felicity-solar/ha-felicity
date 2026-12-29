@@ -38,6 +38,8 @@ from .controls import SETTING_FIELDS, FelicityWriteError
 from .coordinator import FelicityDataUpdateCoordinator
 from .entity import (
     device_info_for,
+    iter_device_targets,
+    ref_for_coordinator,
     remove_control_entities,
     schedule_read_back,
 )
@@ -116,10 +118,12 @@ async def _async_settings(
 ) -> SettingParams:
     """Read the model-dependent ranges once, best effort.
 
-    The params endpoint may answer 404 ("No data") for unsupported models; the
-    documented ranges then stay the fallback. An expired token still reaches
-    the reauth flow, it just does not prevent the platform from loading.
+    Modbus ranges come from the verified profile; cloud uses the device params
+    endpoint. The documented ranges stay the fallback when neither answers.
     """
+    ref = ref_for_coordinator(coordinator)
+    if ref is not None and ref.is_modbus:
+        return entry.runtime_data.writes.settings_for_ref(ref)
     data = coordinator.data
     device_sn = (data.device_sn if data is not None else None) or (
         coordinator.device_sn
@@ -144,9 +148,14 @@ async def async_setup_entry(
         remove_control_entities(hass, entry)
         return
     runtime = entry.runtime_data
-    for subentry in entry.subentries.values():
-        coordinator = runtime.coordinators.get(subentry.subentry_id)
-        if coordinator is None:
+    for subentry, coordinator in iter_device_targets(entry):
+        ref = ref_for_coordinator(coordinator)
+        # Modbus profiles decide per device whether writing is allowed at all.
+        if (
+            ref is not None
+            and ref.is_modbus
+            and not runtime.writes.supports_writes_for(ref)
+        ):
             continue
         async_add_entities(
             (
@@ -189,28 +198,33 @@ class FelicitySettingNumber(
 
     async def async_set_native_value(self, value: float) -> None:
         """Validate locally, write, then let the coordinator read back."""
-        data = self.coordinator.data
-        device_sn = (data.device_sn if data is not None else None) or (
-            self.coordinator.device_sn
-        )
-        if not device_sn:
-            raise HomeAssistantError("The device serial is not known yet")
+        writes = self._entry.runtime_data.writes
+        ref = ref_for_coordinator(self.coordinator)
         try:
-            await self._entry.runtime_data.writes.async_write_number(
-                self.entity_description.key,
-                value,
-                plant_id=self.coordinator.plant_id,
-                device_sn=device_sn,
-            )
+            if ref is not None and ref.is_modbus:
+                await writes.async_write_number_for(
+                    self.entity_description.key, value, ref=ref
+                )
+            else:
+                data = self.coordinator.data
+                device_sn = (data.device_sn if data is not None else None) or (
+                    self.coordinator.device_sn
+                )
+                if not device_sn:
+                    raise HomeAssistantError("The device serial is not known yet")
+                await writes.async_write_number(
+                    self.entity_description.key,
+                    value,
+                    plant_id=self.coordinator.plant_id,
+                    device_sn=device_sn,
+                )
         except FelicityWriteError as err:
             raise HomeAssistantError(str(err)) from err
         except FelicityError as err:
-            raise HomeAssistantError(
-                f"Felicity Cloud rejected the write: {err}"
-            ) from err
+            raise HomeAssistantError(f"The device rejected the write: {err}") from err
         schedule_read_back(self.hass, self.coordinator)
 
     @property
     def device_info(self) -> DeviceInfo:
-        """Group the setting under the plant device."""
-        return device_info_for(self._entry, self._subentry, self.coordinator.device_sn)
+        """Group the setting under the device it belongs to."""
+        return device_info_for(self._entry, self._subentry, self.coordinator)

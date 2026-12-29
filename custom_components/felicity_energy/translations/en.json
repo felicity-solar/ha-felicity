@@ -4,10 +4,17 @@
     "step": {
       "user": {
         "title": "Felicity Energy",
-        "description": "Sign-in needs the Open API password that Felicity issues for this account; the FSolar app password does not work.",
+        "description": "Read the plants from the Felicity Cloud, or connect inverters directly over the local network.",
+        "data": {
+          "connection": "Connection"
+        }
+      },
+      "cloud_login": {
+        "title": "Felicity Cloud account",
+        "description": "Cloud connections need the Open API password that Felicity issued for this account; the FSolar app password does not work.",
         "data": {
           "server": "Server",
-          "auth_mode": "Authentication method",
+          "login_method": "Login method",
           "username": "E-mail address",
           "password": "Open API password"
         }
@@ -30,6 +37,32 @@
         "data": {
           "plants": "Plants"
         }
+      },
+      "tcp_device": {
+        "title": "Local TCP connection",
+        "description": "Connect to the inverter directly over the local network. Enter its IP address, port and the plant name; devices with the same plant name are merged into one energy system. The device is trial-read before it is accepted.\n\nAdded devices:\n{devices}\n\nMerged plants:\n{plants}",
+        "data": {
+          "connection": "Connection",
+          "host": "IP address",
+          "port": "Port",
+          "plant_name": "Plant name",
+          "unit_id": "Modbus unit id (default 1)",
+          "device_name": "Device name"
+        }
+      },
+      "tcp_add_another": {
+        "title": "Add another inverter?",
+        "description": "Add another endpoint, or continue to the merged summary.\n\nAdded devices:\n{devices}\n\nMerged plants:\n{plants}",
+        "data": {
+          "add_another": "Add another inverter"
+        }
+      },
+      "tcp_confirm": {
+        "title": "Confirm plants and devices",
+        "description": "This is the merged result. Every plant becomes its own energy system.\n\n{plants}\n\nDevices:\n{devices}",
+        "data": {
+          "edit": "Back to editing"
+        }
       }
     },
     "error": {
@@ -40,7 +73,24 @@
       "server_upgrade_required": "The Felicity Cloud refused this client generation (code 1006062). Check that the selected server matches the account (International or Europe) and update the integration to the latest release.",
       "unknown": "Unexpected error. Check the Home Assistant log for details.",
       "no_plants_selected": "Select at least one plant.",
-      "required": "This field is required."
+      "required": "This field is required.",
+      "no_modbus_data": "The Modbus device responded but reported no usable measurement.",
+      "modbus_cannot_connect": "Could not reach the Modbus device at this IP address and port.",
+      "unsupported_profile": "The selected device profile is not verified or does not exist.",
+      "modbus_unit_mismatch": "The unit id is already in use or the device identity did not match.",
+      "modbus_register_rejected": "The device rejected a register block (Modbus exception), so its register map differs from the verified profile. Check the model.",
+      "modbus_hub_missing": "The named Modbus hub is not configured in configuration.yaml.",
+      "invalid_unit_id": "Enter a Modbus unit id between 1 and 247.",
+      "invalid_host": "Enter a host name or IP address without scheme or path.",
+      "invalid_port": "Enter a TCP port between 1 and 65535.",
+      "endpoint_taken": "This host, port and unit id are already configured.",
+      "modbus_profile_unmatched": "No verified device profile matched this inverter. Its register map has to be confirmed before it can be read.",
+      "modbus_device_class_unsupported": "The device reports a device class that is not supported. Its register map has to be confirmed before it can be read.",
+      "no_verified_profiles": "No verified Modbus device profile is available yet, so a local inverter cannot be added.",
+      "modbus_identity_changed": "The device identity changed; reconfigure the device.",
+      "modbus_role_unverified": "Could not verify a writable role; the device stays read-only.",
+      "modbus_source_device_missing": "No source device is configured for this plant total.",
+      "modbus_no_devices": "Add at least one inverter before finishing the setup."
     },
     "abort": {
       "already_configured": "This Felicity account is already set up. Open Settings → Devices & services → Felicity Energy and add further plants with “Add plant” (the + button next to “Add device”).",
@@ -50,7 +100,9 @@
       "reconfigure_not_supported": "This entry cannot be reconfigured.",
       "account_change_not_supported": "This integration is already set up for another account. Reconfigure keeps the existing account; add a new integration for a different one.",
       "no_devices": "The account contains no stand-alone inverter and no master, so there is nothing to connect.",
-      "no_plants": "No devices found for this account. Create a plant in the Felicity app (it needs a master or a stand-alone inverter) and try again."
+      "no_plants": "No devices found for this account. Create a plant in the Felicity app (it needs a master or a stand-alone inverter) and try again.",
+      "modbus_no_source": "This plant has no device subentries.",
+      "modbus_no_devices": "Add at least one inverter before finishing the setup."
     }
   },
   "options": {
@@ -68,10 +120,15 @@
     }
   },
   "selector": {
-    "auth_mode": {
+    "connection": {
       "options": {
-        "login": "Sign in with e-mail and password",
-        "demo": "Demo mode (simulated values, no credentials)"
+        "cloud": "Felicity Cloud (Open API)",
+        "local_tcp": "Local TCP connection"
+      }
+    },
+    "login_method": {
+      "options": {
+        "open_api": "E-mail address and Open API password"
       }
     },
     "grid_power_sign": {
@@ -122,6 +179,24 @@
       "home_energy": {
         "name": "Home consumption energy"
       },
+      "solar_month_energy": {
+        "name": "Solar energy (month)"
+      },
+      "grid_import_month_energy": {
+        "name": "Grid import energy (month)"
+      },
+      "grid_export_month_energy": {
+        "name": "Grid export energy (month)"
+      },
+      "battery_charge_month_energy": {
+        "name": "Battery charge energy (month)"
+      },
+      "battery_discharge_month_energy": {
+        "name": "Battery discharge energy (month)"
+      },
+      "home_month_energy": {
+        "name": "Home consumption energy (month)"
+      },
       "collector_sn": {
         "name": "Collector serial number"
       },
@@ -130,6 +205,9 @@
       },
       "device_status": {
         "name": "Device status"
+      },
+      "work_mode": {
+        "name": "Work mode"
       },
       "device_model": {
         "name": "Device model"
@@ -181,11 +259,12 @@
       },
       "plant_battery_soc": {
         "name": "Plant battery state of charge"
-      }
-    },
-    "binary_sensor": {
+      },
       "problem": {
         "name": "Problem"
+      },
+      "alarm": {
+        "name": "Alarm"
       }
     },
     "select": {
@@ -224,21 +303,24 @@
     "plant": {
       "entry_type": "Plant",
       "initiate_flow": {
-        "user": "Add plant",
-        "reconfigure": "Reconfigure plant"
+        "user": "Add plant"
       },
       "step": {
         "user": {
           "title": "Add plant",
-          "description": "Choose another plant of this account.",
+          "description": "Choose another plant of this account, or name a plant for the local TCP connection.",
           "data": {
-            "plants": "Plant"
+            "plants": "Plant",
+            "plant_id": "Plant ID",
+            "plant_name": "Plant name"
           }
         }
       },
       "abort": {
         "no_plants_left": "Every plant of this account is already configured.",
-        "demo_not_supported": "Demo entries carry their single simulated plant; there is nothing to add."
+        "demo_not_supported": "Demo entries carry their single simulated plant; there is nothing to add.",
+        "already_configured": "This plant is already configured.",
+        "modbus_source_device_missing": "Add a device subentry to this plant first."
       },
       "error": {
         "no_plants_selected": "Select a plant.",
@@ -246,7 +328,61 @@
         "invalid_auth": "The credentials of this entry were rejected. Reauthenticate the integration and try again.",
         "no_data": "The account returned no plants.",
         "api_error": "Felicity Cloud returned an unexpected API error.",
+        "already_configured": "This plant is already configured.",
         "unknown": "Unexpected error. Check the Home Assistant log for details."
+      }
+    },
+    "modbus_device": {
+      "entry_type": "Inverter",
+      "initiate_flow": {
+        "user": "Add inverter",
+        "reconfigure": "Reconfigure inverter"
+      },
+      "step": {
+        "user": {
+          "title": "Add inverter",
+          "description": "Add a trial-read inverter on the local network. The device profile is matched by the model it reports.",
+          "data": {
+            "host": "IP address",
+            "port": "Port",
+            "plant_id": "Plant",
+            "unit_id": "Modbus unit id (default 1)",
+            "device_name": "Device name"
+          }
+        },
+        "reconfigure": {
+          "title": "Reconfigure inverter",
+          "description": "Update the address of this inverter. The device profile is matched by the model it reports.",
+          "data": {
+            "host": "IP address",
+            "port": "Port",
+            "plant_id": "Plant",
+            "unit_id": "Modbus unit id (default 1)",
+            "device_name": "Device name"
+          }
+        }
+      },
+      "abort": {
+        "modbus_source_device_missing": "Add a plant subentry first.",
+        "no_verified_profiles": "No verified Modbus device profile is available yet, so another inverter cannot be added.",
+        "reconfigure_successful": "The inverter was updated."
+      },
+      "error": {
+        "invalid_unit_id": "Enter a Modbus unit id between 1 and 247.",
+        "invalid_host": "Enter a host name or IP address without scheme or path.",
+        "invalid_port": "Enter a TCP port between 1 and 65535.",
+        "endpoint_taken": "This host, port and unit id are already configured.",
+        "modbus_unit_mismatch": "This unit id is used by another inverter.",
+        "modbus_register_rejected": "The device rejected a register block, so it does not use this register map.",
+        "modbus_profile_unmatched": "No verified device profile matched this inverter.",
+        "modbus_device_class_unsupported": "This device class is not supported.",
+        "no_modbus_data": "The device reported no usable measurement.",
+        "no_verified_profiles": "No verified Modbus device profile is available yet.",
+        "unsupported_profile": "The device profile is not verified.",
+        "modbus_hub_missing": "The Modbus hub is not configured.",
+        "modbus_cannot_connect": "Could not reach the Modbus device at this IP address and port.",
+        "cannot_connect": "Could not reach the Modbus device.",
+        "unknown": "Unexpected error. Check the Home Assistant log."
       }
     }
   },
@@ -254,6 +390,28 @@
     "unknown_device_family": {
       "title": "Controls unavailable for this inverter model",
       "description": "The model **{model}** (serial {device_sn}) has no confirmed operating-mode labels, so the mode select is not created. The other settings remain available. Please report the model and serial in a GitHub issue so a device family profile can be added."
+    },
+    "modbus_controls_unsupported": {
+      "title": "Controls unavailable for this Modbus device",
+      "description": "Device {device} has no verified writable profile. No control entities were created."
+    },
+    "modbus_role_unverified": {
+      "title": "Write role not verified",
+      "description": "Device {device} did not report a verified master or stand-alone role. Writes are disabled."
+    },
+    "modbus_source_device_missing": {
+      "title": "Plant source device missing",
+      "description": "The source device for plant {plant} was removed. Select a new source device."
+    }
+  },
+  "services": {
+    "set_settings": {
+      "fields": {
+        "device_key": {
+          "name": "Device key",
+          "description": "Modbus device subentry id. Required for Modbus entries; cloud entries keep using plant_id."
+        }
+      }
     }
   }
 }

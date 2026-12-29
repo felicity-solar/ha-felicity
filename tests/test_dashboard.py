@@ -14,13 +14,17 @@ from custom_components.felicity_energy.const import (
     CONF_AUTH_MODE,
     CONF_CREATE_DASHBOARD,
     DOMAIN,
+    SENSOR_ALARM,
+    SENSOR_PROBLEM,
+    SENSOR_WORK_MODE,
+    SUBENTRY_MODBUS_DEVICE,
 )
 from custom_components.felicity_energy.sensor import SENSORS
 
 # Derived from the production definitions so a new sensor fails the test until
 # the dashboard shows it.
 _ALL_SENSOR_KEYS = tuple(description.key for description in SENSORS)
-_DEVICE_ATTRIBUTES = {"work_mode", "last_reported", "source", "device_sn"}
+_DEVICE_ATTRIBUTES = {"last_reported", "source", "device_sn"}
 
 
 def _cards_of_type(node: object, card_type: str) -> list[dict]:
@@ -78,7 +82,7 @@ async def test_dashboard_shows_every_sensor_and_uses_known_cards(hass) -> None:
     config = dashboard._dashboard_config(hass, entry, entry.subentries[subentry_id])
     blob = json.dumps(config, ensure_ascii=False)
 
-    assert len(_ALL_SENSOR_KEYS) == 31
+    assert len(_ALL_SENSOR_KEYS) == 40
     assert [view["path"] for view in config["views"]] == [
         "overview",
         "energy",
@@ -107,6 +111,8 @@ async def test_dashboard_shows_every_sensor_and_uses_known_cards(hass) -> None:
     card_types: set[str] = set()
     row_types: set[str] = set()
     attribute_rows: set[str] = set()
+    attribute_entities: dict[str, str] = {}
+    attribute_taps: dict[str, object] = {}
 
     def collect(node: object) -> None:
         if isinstance(node, dict):
@@ -114,7 +120,10 @@ async def test_dashboard_shows_every_sensor_and_uses_known_cards(hass) -> None:
             if isinstance(node_type, str):
                 if node_type == "attribute":
                     row_types.add(node_type)
-                    attribute_rows.add(str(node.get("attribute")))
+                    attribute = str(node.get("attribute"))
+                    attribute_rows.add(attribute)
+                    attribute_entities[attribute] = str(node.get("entity"))
+                    attribute_taps[attribute] = node.get("tap_action")
                 else:
                     card_types.add(node_type)
             for value in node.values():
@@ -130,6 +139,7 @@ async def test_dashboard_shows_every_sensor_and_uses_known_cards(hass) -> None:
         "history-graph",
         "entities",
         "statistics-graph",
+        "custom:felicity-energy-bar-card",
         "markdown",
         "gauge",
         "conditional",
@@ -138,6 +148,19 @@ async def test_dashboard_shows_every_sensor_and_uses_known_cards(hass) -> None:
     assert {"gauge", "markdown"} <= card_types
     assert row_types == {"attribute"}
     assert attribute_rows == _DEVICE_ATTRIBUTES
+    # The static/timestamp attributes are display-only: no tap action, so they
+    # cannot open another entity's misleading history any more.
+    assert attribute_taps == {key: {"action": "none"} for key in _DEVICE_ATTRIBUTES}
+    assert set(attribute_entities.values()) == {resolved[SENSOR_WORK_MODE]}
+
+    device_card = next(
+        card
+        for card in _cards_of_type(config, "entities")
+        if any(row.get("attribute") == "source" for row in card.get("entities", []))
+    )
+    work_mode_row = device_card["entities"][0]
+    assert work_mode_row.get("type") is None
+    assert work_mode_row["entity"] == resolved[SENSOR_WORK_MODE]
 
     # A gauge is only rendered while its value exists: accounts without Open
     # API access leave the diagnostics `unknown`, and an unwrapped gauge would
@@ -194,10 +217,6 @@ async def test_dashboard_shows_every_sensor_and_uses_known_cards(hass) -> None:
 
     views = {view["path"]: view for view in config["views"]}
     overview_ids = entities_in(views["overview"])
-    registry_ids = er.async_get(hass)
-    problem_id = registry_ids.async_get_entity_id(
-        "binary_sensor", DOMAIN, f"{subentry_id}_problem"
-    )
     energy_ids = entities_in(views["energy"])
     diagnostics_ids = entities_in(views["diagnostics"])
 
@@ -207,11 +226,11 @@ async def test_dashboard_shows_every_sensor_and_uses_known_cards(hass) -> None:
         "grid_power",
         "battery_soc",
         "home_power",
+        SENSOR_ALARM,
+        SENSOR_PROBLEM,
+        SENSOR_WORK_MODE,
     ):
         assert resolved[key] in overview_ids, key
-    # The fault entity is not a sensor but must appear in the overview.
-    if problem_id is not None:
-        assert problem_id in overview_ids
     for key in (
         "solar_energy",
         "grid_import_energy",
@@ -232,6 +251,9 @@ async def test_dashboard_shows_every_sensor_and_uses_known_cards(hass) -> None:
             "battery_soc",
             "grid_power",
             "home_power",
+            SENSOR_ALARM,
+            SENSOR_PROBLEM,
+            SENSOR_WORK_MODE,
         ):
             continue
         assert resolved[key] in diagnostics_ids, key
@@ -535,6 +557,81 @@ async def test_dashboard_shows_the_controls_only_when_present(hass) -> None:
     assert card["labels"]["grid_auto_start_charge_soc"] == ("Grid charging start SOC")
 
 
+@pytest.mark.asyncio
+async def test_dashboard_adds_editable_controls_for_local_tcp(hass) -> None:
+    """A local TCP device uses the same editable controls card as cloud mode."""
+    from custom_components.felicity_energy import dashboard
+
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        title="Felicity TCP",
+        data={CONF_AUTH_MODE: AUTH_MODE_DEMO},
+        subentries_data=[
+            {
+                "subentry_type": "plant",
+                "data": {"plant_id": "P1", "plant_name": "Felicity TCP"},
+                "title": "Felicity TCP",
+                "unique_id": "P1",
+            },
+            {
+                "subentry_type": SUBENTRY_MODBUS_DEVICE,
+                "data": {"plant_id": "P1", "device_key": "tcp-1"},
+                "title": "TCP inverter",
+                "unique_id": "tcp-1",
+            },
+        ],
+    )
+    entry.add_to_hass(hass)
+    plant_id = next(
+        sub_id
+        for sub_id, sub in entry.subentries.items()
+        if sub.subentry_type == "plant"
+    )
+    device_id = next(
+        sub_id
+        for sub_id, sub in entry.subentries.items()
+        if sub.subentry_type == SUBENTRY_MODBUS_DEVICE
+    )
+    registry = er.async_get(hass)
+    resolved: dict[str, str] = {}
+    control_keys = (
+        ("select", "select_operated_mode"),
+        ("number", "number_grid_auto_start_charge_soc"),
+        ("number", "number_grid_auto_exit_charge_soc"),
+        ("number", "number_gen_auto_start_charge_soc"),
+        ("number", "number_gen_auto_exit_charge_soc"),
+        ("number", "number_battery_max_charged_current"),
+        ("number", "number_battery_max_discharge_current"),
+    )
+    for platform, suffix in control_keys:
+        entity = registry.async_get_or_create(
+            platform,
+            DOMAIN,
+            f"{device_id}_{suffix}",
+            config_subentry_id=device_id,
+            config_entry=entry,
+            suggested_object_id=f"felicity_tcp_{suffix}",
+        )
+        resolved[suffix] = entity.entity_id
+
+    config = dashboard._dashboard_config(hass, entry, entry.subentries[plant_id])
+    paths = [view["path"] for view in config["views"]]
+
+    assert paths.count("controls") == 1
+    controls = next(view for view in config["views"] if view["path"] == "controls")
+    blob = json.dumps(controls, ensure_ascii=False)
+    for entity_id in resolved.values():
+        assert entity_id in blob
+    assert "custom:felicity-controls-card" in blob
+    card = next(
+        card for card in _cards_of_type(controls, "custom:felicity-controls-card")
+    )
+    assert card["device_key"] == device_id
+    assert card["strings"]["save"] == "Save"
+    assert card["labels"]["operated_mode"] == "Operating mode"
+    assert "read-only" not in blob
+
+
 class _FakeStorage:
     def __init__(self) -> None:
         self.saved: dict | None = None
@@ -702,3 +799,110 @@ def test_dashboard_copy_follows_the_ha_language(hass) -> None:
     hass.config.language = "en"
     assert dashboard._texts(hass)["overview"] == "Overview"
     assert dashboard._texts(hass)["controls"] == "Controls"
+
+
+def test_controls_card_url_is_cache_busted_on_content_change(tmp_path) -> None:
+    """A changed card must get a new JS URL so the browser drops its cache."""
+    from custom_components.felicity_energy import _card_cache_key
+    from custom_components.felicity_energy.const import VERSION
+
+    card = tmp_path / "felicity-controls-card.js"
+    card.write_text("first version", encoding="utf-8")
+    first = _card_cache_key(card)
+    card.write_text("second version", encoding="utf-8")
+    second = _card_cache_key(card)
+
+    assert first.startswith(f"{VERSION}-")
+    assert first != second
+
+
+def test_controls_card_javascript_parses() -> None:
+    """A syntax error would make Lovelace show only 'Configuration error'."""
+    import shutil
+    import subprocess
+    from pathlib import Path
+
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("Node.js not installed")
+    card = (
+        Path(__file__).resolve().parents[1]
+        / "custom_components"
+        / "felicity_energy"
+        / "frontend"
+        / "felicity-controls-card.js"
+    )
+    result = subprocess.run(
+        [node, "--check", str(card)], capture_output=True, text=True, check=False
+    )
+    assert result.returncode == 0, result.stderr
+
+
+def test_energy_bar_card_javascript_parses() -> None:
+    """The custom energy bar card must parse before Home Assistant loads it."""
+    import shutil
+    import subprocess
+    from pathlib import Path
+
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("Node.js not installed")
+    card = (
+        Path(__file__).resolve().parents[1]
+        / "custom_components"
+        / "felicity_energy"
+        / "frontend"
+        / "felicity-energy-bar-card.js"
+    )
+    result = subprocess.run(
+        [node, "--check", str(card)], capture_output=True, text=True, check=False
+    )
+    assert result.returncode == 0, result.stderr
+
+
+def test_energy_charts_use_matching_day_and_month_entities() -> None:
+    """The daily chart uses day counters; the monthly chart uses month counters."""
+    from custom_components.felicity_energy import dashboard
+    from custom_components.felicity_energy.const import (
+        DAY_ENERGY_SENSORS,
+        MONTH_ENERGY_SENSORS,
+    )
+
+    view = dashboard._energy_view(
+        lambda key: f"sensor.{DOMAIN}_{key}", dashboard._TEXTS["en"]
+    )
+    daily, monthly = _cards_of_type(view, "custom:felicity-energy-bar-card")
+    # The card shows the live counter for the current period, so the charts
+    # do not wait for the recorder to compile the hourly statistics.
+    assert daily["period"] == "day"
+    assert daily["periods"] == 7
+    assert [row["entity"] for row in daily["entities"]] == [
+        f"sensor.{DOMAIN}_{key}" for key in DAY_ENERGY_SENSORS
+    ]
+    assert monthly["period"] == "month"
+    assert monthly["periods"] == 12
+    assert [row["entity"] for row in monthly["entities"]] == [
+        f"sensor.{DOMAIN}_{key}" for key in MONTH_ENERGY_SENSORS
+    ]
+
+
+def test_config_flow_javascript_parses() -> None:
+    """The custom setup dialog must parse before Home Assistant loads it."""
+    import shutil
+    import subprocess
+    from pathlib import Path
+
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("Node.js not installed")
+    script = (
+        Path(__file__).resolve().parents[1]
+        / "custom_components"
+        / "felicity_energy"
+        / "frontend"
+        / "felicity-config-flow.js"
+    )
+    result = subprocess.run(
+        [node, "--check", str(script)], capture_output=True, text=True, check=False
+    )
+    assert result.returncode == 0, result.stderr

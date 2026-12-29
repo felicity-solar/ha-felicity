@@ -7,6 +7,118 @@ versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- **Native day and month energy counters.** Local TCP (IVGM8K) now reads the
+  day and month energy registers (PV1–PV4 generation, battery 1 charge and
+  discharge, grid import/export, Home Load) and exposes six additional month
+  energy sensors alongside the six day energy sensors. Cloud and TCP now use
+  the same twelve counters, persisted in `.storage` across restarts.
+- **Energy counters on older Modbus firmware.** When an inverter refuses the
+  day/month blocks but still serves the lifetime counters (`0x1195`–`0x11B0`),
+  day and month deltas are derived from those counters with persisted
+  baselines (last lifetime value before local midnight / first of the month).
+  Cloud month counters sum the measured day totals of the current month.
+- Debug logging for failed Open API requests (method, URL, redacted headers,
+  params, body, status and response) so errors returned by Felicity can be
+  reported with the exact request parameters.
+
+### Changed
+
+- Day and month energy entities now use `state_class: total` with `last_reset`
+  at local midnight (day) or the first of the month (month) instead of
+  `total_increasing`. Home Assistant's daily/monthly `change` statistics are
+  therefore immune to missed 00:00 polls and multi-day outages. The automatic
+  Energy dashboard binds the daily chart to the day counters and the monthly
+  chart to the month counters, showing their `state` statistic (the counter
+  value at the end of each day/month). When no native counters are available
+  and the integration falls back to power integration, all twelve entities
+  revert to `total_increasing` with no `last_reset`.
+- The automatic Energy dashboard now renders the daily (7 days) and monthly
+  (12 months) charts with the bundled `custom:felicity-energy-bar-card` instead
+  of `statistics-graph`. The card reads the finished periods from the
+  recorder's long-term `state` statistics and shows the live counter value for
+  the current day/month immediately (the hourly statistics only appear shortly
+  after the full hour); on the `total_increasing` fallback it uses the
+  `change` statistic and derives the current period from the live total.
+- All `/openApi/**` calls (login, refresh and data) now use the node's
+  `open-api` host: `https://open-api.felicitysolar.com` (International) and
+  `https://open-api-eu.felicitysolar.com` (Europe). Existing entries with a
+  stored `shine-api` data host are switched automatically.
+- Integration brand assets (`custom_components/felicity_energy/brand/`) now use
+  the official Felicity Solar logo: the orange circular "F" emblem as `icon.png`
+  and the full wordmark as `logo.png`. The previous house-and-battery artwork
+  and its `icon.svg` source have been removed.
+
+### Fixed
+
+- **Daily and monthly energy charts stayed empty or showed wrong bars.** The
+  `statistics-graph` cards requested the `change` statistic, which is derived
+  from the accumulated `sum` of the `total` + `last_reset` entities: `sum`
+  only starts at the first poll's value (the first day/month showed just the
+  delta since setup), and a corrected counter value inside the same reset
+  period produced huge negative sums. The daily and monthly charts now use the
+  bundled `felicity-energy-bar-card`, which shows the live counter value for
+  the current day/month and the long-term `state` statistic (the measured
+  counter value at the end of each period) for the finished days/months, so the
+  monthly chart is populated immediately instead of waiting for the first full
+  hour.
+- Use the day/month energy register addresses of the `HomeAssistant
+  ModbusTCP协议 V1.1` sheet (2026-12-29): PV1/PV2/PV3 day counters at
+  `0x11B1`/`0x11B6`/`0x11BB` (month `0x11B2`/`0x11B7`/`0x11BC`) and battery 1
+  charge month at `0x11C8`/`0x11C9`. The previous `0x1181`/`0x1186`/`0x118B`
+  and `0x11C9` addresses were refused or misread, so PV day showed `0` and the
+  battery charge month was 1000× too large.
+- Read the HomeLoad month register (`0x11F5`/`0x11F6`, u32) so the TCP monthly
+  chart shows the device's real month counter instead of only summing day
+  totals seen since the last restart. Some IVGM6K firmware returns a corrupt
+  high word (`0x11F5=3208` -> 21,027,426.8 kWh; `0x11AF`/`0x11B0` ->
+  93,404,065.9 kWh). Readings above the lifetime Home Load counter or
+  100,000 kWh are rejected instead of being published; the tracker then falls
+  back to summing the measured day totals (persisted across restarts).
+- Probe the optional IVGM8K day/month energy register blocks once per device
+  and drop any block refused by the inverter (Modbus exception code 2), so
+  gateways/firmware that do not serve the optional registers no longer fail the
+  whole Modbus poll with `IllegalDataAddressError`. Supported channels still
+  use `total` + `last_reset`; channels with neither day/month registers nor a
+  lifetime counter stay `unknown` instead of being replaced with integrated
+  power or a `0` value.
+- Register the custom setup dialog frontend assets during `async_setup` and at
+  the first `user` config-flow step so the customized "Add integration" flow is
+  available before any config entry has been set up; previously it only
+  appeared after an entry loaded.
+- Align `modbus-connection[tmodbus]==4.12.4` with Home Assistant's built-in
+  `modbus` integration and drop the `modbus` dependency from `manifest.json`.
+  This removes the repeated uninstall/reinstall cycle between `4.12.4` and
+  `4.12.8` that blocked the setup dialog. Legacy YAML `modbus` hub
+  compatibility is retained.
+- Make the custom setup dialog work across Home Assistant versions (2025.12
+  `<ha-dialog>`/mwc-dialog and 2026.10 `<ha-dialog>`/`<wa-dialog>`/native
+  `<dialog>`): mount the overlay inside the flow dialog's shadow root, close
+  the modal `<dialog>` only when one is present so the overlay is not inert,
+  handle radio selection via label clicks, and avoid double-closing the native
+  dialog.
+
+## [0.20.0] - 2026-12-24
+
+### Added
+
+- **Local Modbus TCP support.** The setup flow now starts with a connection
+  type (`Felicity Cloud` or `Local TCP`). Local TCP reads inverters directly
+  over Modbus TCP using verified register profiles, supports multiple inverters
+  merged into one plant, and adds plant/device subentries, a local controls
+  write path with read-before-write and rate limiting, and dedicated
+  `problem`/`alarm` sensors.
+- Legacy YAML `modbus` hub compatibility is retained.
+
+### Changed
+
+- `iot_class` changed to `local_polling` for the hybrid cloud/Modbus
+  integration.
+- `binary_sensor.problem` migrated to `sensor.problem`; existing entity registry
+  entries are migrated automatically.
+- Dependencies include `modbus-connection[tmodbus]==4.12.4`.
+
 ## [0.19.1] - 2026-12-23
 
 ### Changed
@@ -1054,7 +1166,8 @@ month.
 - HACS custom repositories are primarily supported via GitHub; this repository
   is on Gitea.
 
-[Unreleased]: https://github.com/felicity-solar/ha-felicity/compare/v0.19.1...main
+[Unreleased]: https://github.com/felicity-solar/ha-felicity/compare/v0.20.0...main
+[0.20.0]: https://github.com/felicity-solar/ha-felicity/compare/v0.19.1...v0.20.0
 [0.19.1]: https://github.com/felicity-solar/ha-felicity/compare/v0.19.0...v0.19.1
 [0.19.0]: https://github.com/felicity-solar/ha-felicity/releases/tag/v0.19.0
 [0.9.1]: https://github.com/felicity-solar/ha-felicity/compare/v0.9.0...v0.9.1

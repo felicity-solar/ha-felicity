@@ -58,4 +58,4 @@ def live_master_plant_id() -> str | None:
 
 @pytest.fixture(scope="session")
 def live_api_base_url() -> str:
-    return _env("FELICITY_API_BASE_URL") or "https://shine-api.felicitysolar.com"
+    return _env("FELICITY_API_BASE_URL") or "https://open-api.felicitysolar.com"

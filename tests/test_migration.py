@@ -110,7 +110,13 @@ async def test_migration_is_idempotent(hass) -> None:
 async def test_reset_clears_the_long_term_statistics(hass) -> None:
     """A discarded counter source also invalidates the old statistics."""
     from custom_components.felicity_energy import _async_clear_statistics_after_reset
-    from custom_components.felicity_energy.const import SENSOR_SOLAR_ENERGY
+    from custom_components.felicity_energy.const import (
+        SENSOR_SOLAR_ENERGY,
+        SENSOR_SOLAR_MONTH_ENERGY,
+    )
+    from custom_components.felicity_energy.coordinator import (
+        FelicityDataUpdateCoordinator,
+    )
 
     entry = _entry(CONFIG_FLOW_VERSION)
     entry.add_to_hass(hass)
@@ -123,12 +129,23 @@ async def test_reset_clears_the_long_term_statistics(hass) -> None:
         config_subentry_id=subentry_id,
         config_entry=entry,
     ).entity_id
+    month_entity_id = registry.async_get_or_create(
+        "sensor",
+        DOMAIN,
+        f"{subentry_id}_{SENSOR_SOLAR_MONTH_ENERGY}",
+        config_subentry_id=subentry_id,
+        config_entry=entry,
+    ).entity_id
+
+    from unittest.mock import Mock
 
     class _Tracker:
         did_reset = True
 
-    class _Coordinator:
-        energy_tracker = _Tracker()
+    # Only device coordinators own an energy tracker; a plant coordinator never
+    # reaches the statistics call.
+    coordinator = Mock(spec=FelicityDataUpdateCoordinator)
+    coordinator.energy_tracker = _Tracker()
 
     cleared: list = []
 
@@ -143,10 +160,10 @@ async def test_reset_clears_the_long_term_statistics(hass) -> None:
         return_value=_Recorder(),
     ):
         await _async_clear_statistics_after_reset(
-            hass, entry, {subentry_id: _Coordinator()}
+            hass, entry, {subentry_id: coordinator}
         )
 
-    assert cleared == [[entity_id]]
+    assert cleared == [[entity_id, month_entity_id]]
 
 
 @pytest.mark.asyncio
@@ -159,8 +176,14 @@ async def test_no_statistics_call_without_a_reset(hass) -> None:
     class _Tracker:
         did_reset = False
 
-    class _Coordinator:
-        energy_tracker = _Tracker()
+    from unittest.mock import Mock
+
+    from custom_components.felicity_energy.coordinator import (
+        FelicityDataUpdateCoordinator,
+    )
+
+    coordinator = Mock(spec=FelicityDataUpdateCoordinator)
+    coordinator.energy_tracker = _Tracker()
 
     cleared: list = []
 
@@ -174,6 +197,6 @@ async def test_no_statistics_call_without_a_reset(hass) -> None:
         "custom_components.felicity_energy._recorder_instance",
         return_value=_Recorder(),
     ):
-        await _async_clear_statistics_after_reset(hass, entry, {"any": _Coordinator()})
+        await _async_clear_statistics_after_reset(hass, entry, {"any": coordinator})
 
     assert cleared == []

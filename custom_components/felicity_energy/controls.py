@@ -34,6 +34,9 @@ from .const import (
     WRITE_LIMIT_PER_WINDOW,
     WRITE_WINDOW_SECONDS,
 )
+from .device_ref import DeviceRef
+from .modbus_profiles import ModbusProfileError
+from .models import FelicityError
 from .open_api import OPERATED_MODE_LABELS, DeviceRole, SettingParams
 
 _LOGGER = logging.getLogger(__name__)
@@ -149,6 +152,20 @@ class SettingWriteClient(Protocol):
     ) -> SettingParams: ...
 
 
+class RefWriteRouter(Protocol):
+    """Profile-backed write transport for one DeviceRef."""
+
+    def supports_writes(self, ref: DeviceRef) -> bool: ...
+
+    def settings_for(self, ref: DeviceRef) -> SettingParams: ...
+
+    async def async_encode(self, ref: DeviceRef, key: str, value: object) -> Any: ...
+
+    async def async_read_current(self, ref: DeviceRef, key: str) -> Any: ...
+
+    async def async_write_raw(self, ref: DeviceRef, key: str, raw: Any) -> None: ...
+
+
 class DeviceWriteController:
     """Apply the customer's write rules for one account."""
 
@@ -156,9 +173,11 @@ class DeviceWriteController:
         self,
         client: SettingWriteClient,
         *,
+        modbus_router: RefWriteRouter | None = None,
         time_source: Callable[[], float] = time.monotonic,
     ) -> None:
         self._client = client
+        self._modbus_router = modbus_router
         self._time = time_source
         self._writes: dict[str, deque[float]] = defaultdict(deque)
         self._roles: dict[tuple[str, str], tuple[DeviceRole | None, float]] = {}
@@ -287,6 +306,135 @@ class DeviceWriteController:
         self._check_throttle(device_sn)
         await self._client.async_write_device_setting(device_sn, content)
         return {"changed": sorted(changed), "skipped": sorted(skipped)}
+
+    # -- DeviceRef-based path (Modbus) -------------------------------------
+
+    def _ref_router(self, ref: DeviceRef) -> RefWriteRouter:
+        router = self._modbus_router
+        if router is None or not ref.is_modbus:
+            raise WriteRejected("This device has no profile-backed write router")
+        if not router.supports_writes(ref):
+            raise WriteRejected(f"Device {ref.device_key!r} is read-only")
+        return router
+
+    def supports_writes_for(self, ref: DeviceRef) -> bool:
+        """Whether a profile-backed device may create control entities."""
+        router = self._modbus_router
+        return router is not None and ref.is_modbus and router.supports_writes(ref)
+
+    def settings_for_ref(self, ref: DeviceRef) -> SettingParams:
+        """Return profile ranges/labels for a Modbus device, else empty.
+
+        Used by the number/select platforms to decide which control entities
+        exist. It never reads a register and never raises for a read-only
+        device: the caller checks ``supports_writes`` separately.
+        """
+        router = self._modbus_router
+        if router is None or not ref.is_modbus:
+            return SettingParams()
+        return router.settings_for(ref)
+
+    async def async_write_setting_for(
+        self, key: str, value: object, *, ref: DeviceRef
+    ) -> None:
+        """Validate, read first and write one profile field on a Modbus device."""
+        router = self._ref_router(ref)
+        try:
+            raw = await router.async_encode(ref, key, value)
+        except ModbusProfileError as err:
+            raise WriteRejected(str(err)) from err
+        current = await self._async_read_current(router, ref, key)
+        if current is None:
+            raise WriteRejected("Could not read the current register; write aborted")
+        if current == raw:
+            return
+        self._check_throttle(ref.device_key)
+        await router.async_write_raw(ref, key, raw)
+
+    async def async_write_number_for(
+        self, key: str, value: float | int, *, ref: DeviceRef
+    ) -> None:
+        """Write one numeric setting selected by DeviceRef."""
+        await self.async_write_setting_for(key, value, ref=ref)
+
+    async def async_write_mode_for(self, mode: str | int, *, ref: DeviceRef) -> None:
+        """Write the operating mode selected by DeviceRef."""
+        await self.async_write_setting_for("operated_mode", mode, ref=ref)
+
+    async def async_write_settings_for(
+        self, settings: Mapping[str, Any], *, ref: DeviceRef
+    ) -> dict[str, list[str]]:
+        """Write changed profile fields on one Modbus device in one throttle slot."""
+        if not settings:
+            raise WriteRejected("No settings submitted")
+        router = self._ref_router(ref)
+        encoded: dict[str, Any] = {}
+        for key, value in settings.items():
+            try:
+                encoded[key] = await router.async_encode(ref, key, value)
+            except ModbusProfileError as err:
+                raise WriteRejected(str(err)) from err
+        changed: dict[str, Any] = {}
+        skipped: list[str] = []
+        current_raw: dict[str, Any] = {}
+        for key, raw in encoded.items():
+            current = await self._async_read_current(router, ref, key)
+            if current is None:
+                raise WriteRejected(
+                    f"Could not read register for {key!r}; write aborted"
+                )
+            current_raw[key] = current
+            if current == raw:
+                skipped.append(key)
+            else:
+                changed[key] = raw
+        if changed:
+            await self._validate_raw_pairs(router, ref, changed, current_raw, settings)
+        if not changed:
+            return {"changed": [], "skipped": sorted(skipped)}
+        self._check_throttle(ref.device_key)
+        for key, raw in changed.items():
+            await router.async_write_raw(ref, key, raw)
+        return {"changed": sorted(changed), "skipped": sorted(skipped)}
+
+    async def _async_read_current(
+        self, router: RefWriteRouter, ref: DeviceRef, key: str
+    ) -> Any:
+        """Read the current register; a failed read aborts the write."""
+        try:
+            return await router.async_read_current(ref, key)
+        except (FelicityError, TimeoutError) as err:
+            raise WriteRejected(
+                f"Could not read register for {key!r}; write aborted"
+            ) from err
+
+    async def _validate_raw_pairs(
+        self,
+        router: RefWriteRouter,
+        ref: DeviceRef,
+        changed: Mapping[str, Any],
+        current_raw: Mapping[str, Any],
+        settings: Mapping[str, Any],
+    ) -> None:
+        """Keep start thresholds below stop thresholds for Modbus writes."""
+        for start, stop in _START_TO_STOP.items():
+            if start not in settings and stop not in settings:
+                continue
+            values: dict[str, Any] = {}
+            for key in (start, stop):
+                if key in changed:
+                    values[key] = changed[key]
+                elif key in current_raw:
+                    values[key] = current_raw[key]
+                else:
+                    values[key] = await self._async_read_current(router, ref, key)
+            if values[start] is None or values[stop] is None:
+                continue
+            if float(values[start]) >= float(values[stop]):
+                raise WriteRejected(
+                    f"{_PAIR_LABELS[start]} ({values[start]:g}) must be lower "
+                    f"than {_PAIR_LABELS[stop]} ({values[stop]:g})"
+                )
 
     def _mode_code(self, value: Any, params: SettingParams) -> int:
         """Resolve a select label or a numeric code to the wire code."""

@@ -53,10 +53,10 @@ persistently. They can be used directly in the Energy Dashboard.
   in the sidebar (one per account, enabled by default, switchable in the options);
   a fourth view for the opt-in controls appears when they are enabled.
 - **Controls (on by default)** — operating mode (select) and six writable limits
-  (grid/generator SOC, max charge/discharge current). Edit them in the dashboard
-  form and press **Save**; only the changed fields are sent. Only
-  masters/stand-alone devices, at most two writes per minute, read before
-  writing and read back after 30 s.
+  (grid/generator SOC, max charge/discharge current) for cloud and local TCP
+  devices. Edit them in the dashboard form and press **Save**; only the changed
+  fields are sent. Only masters/stand-alone devices, at most two writes per
+  minute, read before writing and read back after 30 s.
 - **Fast temperature history** — only the newest `deviceDataHistory` record is
   requested (`pageSize=1`), so the temperatures answer in well under a second
   instead of loading a whole day.

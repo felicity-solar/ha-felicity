@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -16,6 +17,7 @@ from custom_components.felicity_energy.api_cloud import (
     FelicityClientConfig,
     FelicityConnectionError,
     FelicityNoDataError,
+    FelicityOpenApiDisabledError,
     _to_epoch_seconds,
     _unwrap_envelope,
     create_api_client,
@@ -164,8 +166,8 @@ def _envelope(data: Any) -> FakeResponse:
 
 
 @pytest.mark.asyncio
-async def test_open_api_request_uses_shine_api_and_bearer_prefix() -> None:
-    """Confirmed 2026-11-03: /openApi/** lives on shine-api, header Bearer_."""
+async def test_open_api_request_uses_open_api_and_bearer_prefix() -> None:
+    """Customer decision 2026-12-24: /openApi/** lives on open-api, header Bearer_."""
     session = FakeSession([_envelope({"plantId": "P1"})])
     client = FelicityApiClient(
         session,
@@ -176,9 +178,68 @@ async def test_open_api_request_uses_shine_api_and_bearer_prefix() -> None:
 
     assert data == {"plantId": "P1"}
     request = session.requests[0]
-    assert request["url"] == "https://shine-api.felicitysolar.com/openApi/plants/list"
+    assert request["url"] == "https://open-api.felicitysolar.com/openApi/plants/list"
     assert request["headers"]["Authorization"] == "Bearer_token"
     assert "source" not in request["headers"]
+
+
+@pytest.mark.asyncio
+async def test_open_api_request_logs_failed_parameters_without_secrets(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A failed call logs its exact parameters for support, never credentials."""
+    session = FakeSession(
+        [
+            FakeResponse(
+                {
+                    "code": 500,
+                    "message": (
+                        "Null pointer exception, please check the interface program"
+                    ),
+                }
+            )
+        ]
+    )
+    client = FelicityApiClient(
+        session,
+        FelicityClientConfig(
+            auth_mode=AUTH_MODE_LOGIN,
+            access_token="secret-token",
+            node="EU",
+            open_api_base_url="https://open-api-eu.felicitysolar.com",
+            open_api_data_base_url="https://open-api-eu.felicitysolar.com",
+        ),
+    )
+
+    with (
+        caplog.at_level(
+            logging.DEBUG, logger="custom_components.felicity_energy.api_cloud"
+        ),
+        pytest.raises(
+            FelicityApiError,
+            match="Null pointer exception, please check the interface program",
+        ),
+    ):
+        await client.async_open_api_request(
+            "POST",
+            "/openApi/data/devicePowerData/01354820250000000001",
+            params={"pageNum": "1"},
+            json_body={"deviceSn": "01354820250000000001", "password": "top-secret"},
+        )
+
+    message = caplog.text
+    assert (
+        "method=POST url=https://open-api-eu.felicitysolar.com/openApi/data/"
+        "devicePowerData/01354820250000000001" in message
+    )
+    assert "'Node': 'EU'" in message
+    assert "'pageNum': '1'" in message
+    assert "'deviceSn': '01354820250000000001'" in message
+    assert "Null pointer exception, please check the interface program" in message
+    assert "Bearer_<redacted>" in message
+    assert "'password': '<redacted>'" in message
+    assert "secret-token" not in message
+    assert "top-secret" not in message
 
 
 @pytest.mark.asyncio
@@ -274,7 +335,7 @@ def test_europe_node_resolves_to_the_eu_hosts() -> None:
 
     assert config.api_base_url == EU_API_BASE_URL
     assert config.open_api_base_url == EU_OPEN_API_BASE_URL
-    assert config.open_api_data_base_url == EU_API_BASE_URL
+    assert config.open_api_data_base_url == EU_OPEN_API_BASE_URL
 
 
 def test_entry_without_a_node_keeps_the_international_hosts() -> None:
@@ -301,6 +362,22 @@ def test_stored_urls_win_over_the_node() -> None:
 
     assert config.api_base_url == "https://proxy.example/shine"
     assert config.open_api_base_url == "https://proxy.example/open"
+    assert config.open_api_data_base_url == "https://proxy.example/open"
+
+
+def test_legacy_stored_data_host_does_not_override_open_api() -> None:
+    """Old entries with shine-api as data host switch to the open-api host."""
+    config = FelicityClientConfig.from_mapping(
+        {
+            "auth_mode": AUTH_MODE_LOGIN,
+            "access_token": "token",
+            "server": SERVER_EUROPE,
+            "open_api_base_url": EU_OPEN_API_BASE_URL,
+            "open_api_data_base_url": EU_API_BASE_URL,
+        }
+    )
+
+    assert config.open_api_data_base_url == EU_OPEN_API_BASE_URL
 
 
 def test_same_account_on_two_nodes_is_two_entries() -> None:
@@ -471,8 +548,10 @@ async def test_client_without_any_values_raises_no_data() -> None:
     session = FakeSession([_envelope(empty_power), *_open_responses()[1:]])
     client = _login_client(session)
 
-    with pytest.raises(FelicityNoDataError):
+    with pytest.raises(FelicityNoDataError) as err:
         await client.async_get_snapshot()
+
+    assert not isinstance(err.value, FelicityOpenApiDisabledError)
 
 
 @pytest.mark.asyncio
@@ -482,7 +561,7 @@ async def test_denied_power_endpoint_is_no_data_not_a_reauth_loop() -> None:
 
     client = _login_client(session)
 
-    with pytest.raises(FelicityNoDataError):
+    with pytest.raises(FelicityOpenApiDisabledError):
         await client.async_get_snapshot()
 
 
@@ -517,7 +596,7 @@ async def test_rejected_data_token_is_no_data_without_a_reauth_loop() -> None:
     )
     client = FelicityApiClient(session, config)  # type: ignore[arg-type]
 
-    with pytest.raises(FelicityNoDataError):
+    with pytest.raises(FelicityOpenApiDisabledError):
         await client.async_get_snapshot()
 
 
@@ -1012,6 +1091,79 @@ def test_device_selection_takes_the_master_of_a_parallel_group() -> None:
     assert selected.device_sn == "M1"
 
 
+def test_plant_candidate_counts_devices_and_marks_master_slave() -> None:
+    """The selection list names the real plant size from ``devices/list``."""
+    from custom_components.felicity_energy.api_cloud import _plant_candidate
+    from custom_components.felicity_energy.open_api import DeviceRole, OpenApiDevice
+
+    records = [
+        OpenApiDevice(device_sn="M1", device_type="INV", role=DeviceRole.MASTER),
+        OpenApiDevice(device_sn="S1", device_type="INV", role=DeviceRole.SLAVE),
+        OpenApiDevice(device_sn="S2", device_type="INV", role=DeviceRole.SLAVE),
+        OpenApiDevice(device_sn="B1", device_type="BP", role=DeviceRole.SLAVE),
+    ]
+
+    candidate = _plant_candidate("P1", "canteen", records[0], records)
+
+    assert candidate.device_count == 4
+    assert candidate.is_parallel is True
+    assert candidate.label.startswith("canteen · 4x master/slave")
+    assert [device.device_sn for device in candidate.devices] == [
+        "M1",
+        "S1",
+        "S2",
+        "B1",
+    ]
+    assert [device.role for device in candidate.devices] == [
+        DeviceRole.MASTER,
+        DeviceRole.SLAVE,
+        DeviceRole.SLAVE,
+        DeviceRole.SLAVE,
+    ]
+    assert [device.device_type for device in candidate.devices] == [
+        "INV",
+        "INV",
+        "INV",
+        "BP",
+    ]
+
+
+def test_plant_candidate_without_records_keeps_one_device() -> None:
+    """A candidate built from one device never invents a plant size."""
+    from custom_components.felicity_energy.api_cloud import _plant_candidate
+    from custom_components.felicity_energy.open_api import DeviceRole, OpenApiDevice
+
+    device = OpenApiDevice(
+        device_sn="M1",
+        device_type="INV",
+        model="T-REX-50KHP3G01",
+        role=DeviceRole.STANDALONE,
+    )
+
+    candidate = _plant_candidate("P1", "Home", device)
+
+    assert candidate.device_count == 1
+    assert candidate.is_parallel is False
+    assert candidate.label == "Home · T-REX-50KHP3G01 · M1"
+    assert candidate.devices == ()
+
+
+def test_plant_candidate_marks_two_inverters_as_parallel_without_slaves() -> None:
+    """Two masters in a parallel group carry no slave record at all."""
+    from custom_components.felicity_energy.api_cloud import _plant_candidate
+    from custom_components.felicity_energy.open_api import DeviceRole, OpenApiDevice
+
+    records = [
+        OpenApiDevice(device_sn="M1", device_type="INV", role=DeviceRole.MASTER),
+        OpenApiDevice(device_sn="M2", device_type="INV", role=DeviceRole.MASTER),
+    ]
+
+    candidate = _plant_candidate("P1", "Shop", records[0], records)
+
+    assert candidate.device_count == 2
+    assert candidate.is_parallel is True
+
+
 def test_data_requests_carry_the_node_header() -> None:
     """The cloud resolves accounts per node; every call names its node."""
     international = FelicityClientConfig.from_mapping({"auth_mode": AUTH_MODE_LOGIN})
@@ -1042,8 +1194,8 @@ async def test_node_header_is_sent_with_the_data_calls() -> None:
     assert session.requests[0]["headers"]["Node"] == "EU"
 
 
-def test_open_api_data_host_is_configurable() -> None:
-    """The open-api switch is one config value, verified against an enabled account."""
+def test_open_api_data_host_defaults_to_open_api() -> None:
+    """All /openApi/** calls use the node's open-api host by default."""
     config = FelicityClientConfig(
         auth_mode=AUTH_MODE_LOGIN,
         access_token="token",
@@ -1053,5 +1205,5 @@ def test_open_api_data_host_is_configurable() -> None:
     assert config.open_api_data_base_url == "https://open-api.felicitysolar.com"
     assert (
         FelicityClientConfig(auth_mode=AUTH_MODE_LOGIN).open_api_data_base_url
-        == "https://shine-api.felicitysolar.com"
+        == "https://open-api.felicitysolar.com"
     )

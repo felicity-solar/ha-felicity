@@ -14,31 +14,55 @@
 - Battery power: positive = charging, negative = discharging
 - Grid power: positive = import (default), negative = export — reversible via options
 
-**Source (Open API only since 2026-12-08):** `solar_generation_power`,
-`battery_power`, `grid_power` and the house load come from `devicePowerData`.
-`grid_power` uses the customer-confirmed `ctPower` replacement when `gridPower`
-is `0` or missing; the resolved value also feeds the import/export channels
-behind the energy sensors. `battery_soc` is `devicePowerData.emsSoc`, reported
-as measured (see `api-endpoints.md`).
+**Cloud source:** `solar_generation_power`, `battery_power`, `grid_power` and
+the house load come from `devicePowerData`. `grid_power` uses the
+customer-confirmed `ctPower` replacement when `gridPower` is `0` or missing; the
+resolved value also feeds the import/export channels behind the energy sensors.
+`battery_soc` is `devicePowerData.emsSoc` (aliases `soc`, `batterySoc`, `battSoc`,
+`btSOC`, `btSOC2`), reported as measured (see `api-endpoints.md`).
+
+**TCP source (IVGM8K):** `grid_power` is the sum of `0x1173`/`0x1174`/`0x1175`,
+the house load is the sum of `0x1120`/`0x1121`/`0x1122`, and `battery_soc` comes
+from `0x1138` with `0x113B` as a fallback when the first battery is absent.
+Missing registers stay `unknown` rather than becoming `0`.
 
 ## Energy sensors
 
 | Key | Name | Unit | Device Class | State Class |
 |---|---|---|---|---|
-| `solar_energy` | Solar energy | `kWh` | `energy` | `total_increasing` |
-| `grid_import_energy` | Grid import energy | `kWh` | `energy` | `total_increasing` |
-| `grid_export_energy` | Grid export energy | `kWh` | `energy` | `total_increasing` |
-| `battery_charge_energy` | Battery charge energy | `kWh` | `energy` | `total_increasing` |
-| `battery_discharge_energy` | Battery discharge energy | `kWh` | `energy` | `total_increasing` |
-| `home_energy` | Home consumption energy | `kWh` | `energy` | `total_increasing` |
+| `solar_energy` | Solar energy (today) | `kWh` | `energy` | `total` + `last_reset` |
+| `grid_import_energy` | Grid import energy (today) | `kWh` | `energy` | `total` + `last_reset` |
+| `grid_export_energy` | Grid export energy (today) | `kWh` | `energy` | `total` + `last_reset` |
+| `battery_charge_energy` | Battery charge energy (today) | `kWh` | `energy` | `total` + `last_reset` |
+| `battery_discharge_energy` | Battery discharge energy (today) | `kWh` | `energy` | `total` + `last_reset` |
+| `home_energy` | Home consumption energy (today) | `kWh` | `energy` | `total` + `last_reset` |
+| `solar_month_energy` | Solar energy (month) | `kWh` | `energy` | `total` + `last_reset` |
+| `grid_import_month_energy` | Grid import energy (month) | `kWh` | `energy` | `total` + `last_reset` |
+| `grid_export_month_energy` | Grid export energy (month) | `kWh` | `energy` | `total` + `last_reset` |
+| `battery_charge_month_energy` | Battery charge energy (month) | `kWh` | `energy` | `total` + `last_reset` |
+| `battery_discharge_month_energy` | Battery discharge energy (month) | `kWh` | `energy` | `total` + `last_reset` |
+| `home_month_energy` | Home consumption energy (month) | `kWh` | `energy` | `total` + `last_reset` |
 
 The energy sensors follow the **plant's** day record (`plantDataEnergy`, the
 sum of all inverters) when the account has Open API access; a plant without
 that record falls back to the selected inverter's own day record
 (`deviceDataEnergy`), and without either they are integrated locally from the
 power values. A 12-inverter plant reports 87.5 kWh of PV on the plant record
-where the master alone has 46.1 kWh (verified 2026-12-14). See the Energy
-Dashboard guide.
+where the master alone has 46.1 kWh (verified 2026-12-14).
+
+Local TCP (IVGM8K) reads native day and month registers directly, so both
+cloud and TCP expose the same twelve counters with `last_reset` at local
+midnight (day) and the first of the month at local midnight (month). Older
+firmware that refuses the day/month registers still serves the lifetime
+counters (`0x1195`–`0x11B0`); day and month deltas are derived from those with
+persisted baselines. The cloud month counter sums the measured day totals of
+the current month. This makes Home Assistant's daily/monthly `change`
+statistics immune to missed 00:00 polls or multi-day outages. The automatic
+dashboard's daily and monthly charts show the counter value at the end of each
+day/month (the `state` statistic) and the live entity state for the current
+day/month. On the
+power-integration fallback (no native counters) all twelve entities switch to
+`total_increasing` with no `last_reset`. See the Energy Dashboard guide.
 
 ## Plant sensors (sum of all inverters)
 
@@ -62,18 +86,19 @@ all with `entity_category: diagnostic`:
 
 | Key | Name | Unit | Device Class | Source |
 |---|---|---|---|---|
-| `collector_sn` | Collector serial number | – | – | `deviceDataBasic.collectorSn` |
+| `collector_sn` | Collector serial number | – | – | `deviceDataBasic.collectorSn`; Modbus TCP `0x5104`–`0x5113` (two ASCII digits per word, NUL padded) |
 | `device_status` | Device status | – | – | `deviceDataBasic.status` (`FT` fault, `NM` normal, `AL` alarm, `OL` offline, `NR` inventory) |
+| `work_mode` | Work mode | – | – | `deviceDataHistory.workMode` via `WORK_MODE_LABELS`; Modbus TCP `0x1100`; recorded as its own sensor so the device-info row has a real history |
 | `device_model` | Device model | – | – | `deviceDataBasic.deviceModel` |
-| `operated_mode` | Operating mode (setting) | – | `enum` | `deviceSetting.operatedMode`, label from `OPERATED_MODE_LABELS` |
-| `grid_auto_start_charge_soc` | Grid auto start charge SOC | `%` | – | `deviceSetting.gridAutoStartChargeSoc` |
-| `grid_auto_exit_charge_soc` | Grid auto exit charge SOC | `%` | – | `deviceSetting.gridAutoExitChargeSoc` |
-| `gen_auto_start_charge_soc` | Generator auto start charge SOC | `%` | – | `deviceSetting.genAutoStartChargeSoc` |
-| `gen_auto_exit_charge_soc` | Generator auto exit charge SOC | `%` | – | `deviceSetting.genAutoExitChargeSoc` |
-| `battery_max_charged_current` | Battery max charge current | `A` | `current` | `deviceSetting.batteryMaxChargedCurrent` |
-| `battery_max_discharge_current` | Battery max discharge current | `A` | `current` | `deviceSetting.batteryMaxDischargeCurrent` |
-| `heat_sink_temp` | Heat sink temperature | `°C` | `temperature` | `deviceDataHistory.tempMax` |
-| `ambient_temp` | Ambient temperature | `°C` | `temperature` | `deviceDataHistory.tempMin` |
+| `operated_mode` | Operating mode (setting) | – | `enum` | `deviceSetting.operatedMode`; Modbus TCP `0x2144` |
+| `grid_auto_start_charge_soc` | Grid auto start charge SOC | `%` | – | `deviceSetting.gridAutoStartChargeSoc`; Modbus TCP `0x2120` |
+| `grid_auto_exit_charge_soc` | Grid auto exit charge SOC | `%` | – | `deviceSetting.gridAutoExitChargeSoc`; Modbus TCP `0x2121` |
+| `gen_auto_start_charge_soc` | Generator auto start charge SOC | `%` | – | `deviceSetting.genAutoStartChargeSoc`; Modbus TCP `0x2122` |
+| `gen_auto_exit_charge_soc` | Generator auto exit charge SOC | `%` | – | `deviceSetting.genAutoExitChargeSoc`; Modbus TCP `0x2123` |
+| `battery_max_charged_current` | Battery max charge current | `A` | `current` | `deviceSetting.batteryMaxChargedCurrent`; Modbus TCP `0x2117` (0.1 A) |
+| `battery_max_discharge_current` | Battery max discharge current | `A` | `current` | `deviceSetting.batteryMaxDischargeCurrent`; Modbus TCP `0x2118` (0.1 A) |
+| `heat_sink_temp` | Heat sink temperature | `°C` | `temperature` | `deviceDataHistory.tempMax`; Modbus TCP `max(0x1144, 0x1145)` (×1) |
+| `ambient_temp` | Ambient temperature | `°C` | `temperature` | `deviceDataHistory.tempMin`; Modbus TCP `0x1146` (×1) |
 | `firmware_version` | Firmware version | – | – | `deviceDataBasic.firmwareVersion` |
 | `rated_power` | Rated power | `kWp` | – | `deviceDataBasic.ratedPower` |
 
@@ -93,11 +118,16 @@ All sensors carry the following extra attributes:
 
 | Attribute | Description |
 |---|---|
-| `last_reported` | Report time of the newest `deviceDataHistory` record (`deviceDataTime`, device local time) |
+| `last_reported` | Cloud: report time of the newest `deviceDataHistory` record (`deviceDataTime`, device local time). Modbus TCP: time of the last successful register read when the profile has no device timestamp |
 | `work_mode` | Inverter running mode from `deviceDataHistory.dataList.workMode` (`operated_mode` is only the configured strategy) |
 | `last_fault` | Newest fault of `deviceDataWarn` as `"<code> · <name>"` (e.g. `45 · Inverter voltage fault`). Attributes: `fault_code`, `fault_name`, `fault_type` (`F`/`W`), `fault_time`, `fault_count`. The state changes per fault, so the recorder history and the logbook carry the code and its meaning — the `problem` binary sensor only flips between on/off. |
 | `device_sn` | Serial number of the detected device |
-| `source` | `demo` or `open_api` |
+| `source` | `demo`, `open_api` or `modbus` |
+
+`work_mode` is also available as the dedicated sensor above, which is what the
+device-info dashboard row opens for history. `last_reported`, `source` and
+`device_sn` are display-only there: their rows have no tap action, so they can
+no longer open the grid-power graph of a shared entity.
 
 Additionally, the battery SOC sensor carries the raw `devicePowerData` spec
 value next to its state, and the grid sensor mirrors the resolved
@@ -108,17 +138,20 @@ Open API value:
 | `open_grid_power_w` | `grid_power` | Resolved Open API grid value: `devicePowerData.gridPower`, with `ctPower` replacing a `0`/missing grid port value (customer answer 2026-11-11). It always carries the specification sign (`positive = import`), so it differs from the displayed state while the `positive = export` option is active |
 | `open_battery_soc` | `battery_soc` | Raw `devicePowerData.emsSoc`, the same value the state uses |
 
-## Binary sensors
+## Fault and alarm sensors (text)
 
-| Key | Name | Device class |
+| Key | Name | State |
 |---|---|---|
-| `problem` | Problem | `problem` |
+| `problem` | Problem | fault code or `-` |
+| `alarm` | Alarm | alarm code or `-` |
 
-Faults from `/openApi/data/deviceDataWarn/{deviceSn}` (`warringType: F`) inside the response window (default seven days). `W` (alarm) alone does not switch it on. The state is `unknown` while the event endpoint cannot be read — an account without Open API access never looks fault-free. Attributes: `faults` (name, code, type, reported_at), `fault_count`.
+Cloud: the fault code comes from `/openApi/data/deviceDataWarn/{deviceSn}` (`warringType: F`), the alarm code from `W` events. Both sensors stay `unknown` while the event endpoint cannot be read — an account without Open API access never looks fault-free.
+
+Modbus TCP: faults are the lowest set bit across `0x1112`–`0x1117` (bit position + 1, two digits); alarms use `0x110B`–`0x1110` the same way. Fault and alarm are independent: both can be active and are shown on their own sensor; `-` means no matching code is active. `0x1111` is not mapped.
 
 ## Control entities (opt-in)
 
-Only created when `enable_controls` is on (options, default off). They are
+Created by default; only an explicit `enable_controls: false` removes them. They are
 `config` entities and never show an assumed value — after a write the
 coordinator re-reads the device 30 s later.
 

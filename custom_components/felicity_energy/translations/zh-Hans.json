@@ -4,12 +4,19 @@
     "step": {
       "user": {
         "title": "Felicity Energy",
-        "description": "登录需要使用 Felicity 为该账号开通的 Open API 密码，FSolar App 的密码无效。",
+        "description": "从 Felicity 云平台读取电站，或通过局域网直接连接逆变器。",
         "data": {
-          "server": "服务器节点",
-          "auth_mode": "认证方式",
+          "connection": "连接方式"
+        }
+      },
+      "cloud_login": {
+        "title": "Felicity 云账号",
+        "description": "使用云端连接需要 Felicity 为该账号开通的 Open-API 密码；F-Solar App 密码无法使用。",
+        "data": {
+          "server": "服务器",
+          "login_method": "登录方式",
           "username": "邮箱地址",
-          "password": "Open API 密码"
+          "password": "Open-API 密码"
         }
       },
       "login": {
@@ -30,6 +37,32 @@
         "data": {
           "plants": "电站"
         }
+      },
+      "tcp_device": {
+        "title": "本地 TCP 连接",
+        "description": "通过局域网 TCP 直连设备：填写 IP 地址、端口及所属电站名称；名称相同的电站将自动合并为同一能源系统。设备接受前会试读一次。\n\n已添加设备：\n{devices}\n\n电站合并预览：\n{plants}",
+        "data": {
+          "connection": "连接方式",
+          "host": "IP 地址",
+          "port": "端口",
+          "plant_name": "所属电站",
+          "unit_id": "Modbus 单元号（默认 1）",
+          "device_name": "设备名称"
+        }
+      },
+      "tcp_add_another": {
+        "title": "继续添加设备？",
+        "description": "继续添加下一台设备，或进入合并确认。\n\n已添加设备：\n{devices}\n\n电站合并预览：\n{plants}",
+        "data": {
+          "add_another": "继续添加设备"
+        }
+      },
+      "tcp_confirm": {
+        "title": "确认电站与设备",
+        "description": "以下为按电站名称自动合并后的结果，每个电站即成为独立的能源系统。\n\n{plants}\n\n设备：\n{devices}",
+        "data": {
+          "edit": "返回修改"
+        }
       }
     },
     "error": {
@@ -40,7 +73,24 @@
       "server_upgrade_required": "Felicity 云平台拒绝了当前客户端版本（代码 1006062）。请确认所选服务器与账号一致（国际站或欧洲站），并把集成更新到最新版本。",
       "unknown": "意外错误，请查看 Home Assistant 日志。",
       "no_plants_selected": "请至少选择一个电站。",
-      "required": "此项为必填。"
+      "required": "此项为必填。",
+      "no_modbus_data": "Modbus 设备已响应，但没有可用的测量值。",
+      "modbus_cannot_connect": "无法连接该 IP 地址与端口上的 Modbus 设备。",
+      "unsupported_profile": "所选设备档案未经验证或不存在。",
+      "modbus_unit_mismatch": "该单元号已被占用，或设备身份不匹配。",
+      "modbus_register_rejected": "设备拒绝了某个寄存器读块（Modbus 异常码），其寄存器表与已验证档案不一致，请核对型号。",
+      "modbus_hub_missing": " configuration.yaml 中未配置该 Modbus hub。",
+      "invalid_unit_id": "请输入 1 到 247 之间的 Modbus 单元号。",
+      "invalid_host": "请输入不带协议头或路径的主机名/IP 地址。",
+      "invalid_port": "请输入 1 到 65535 之间的 TCP 端口。",
+      "endpoint_taken": "该 IP、端口与单元号组合已配置。",
+      "modbus_profile_unmatched": "没有已验证的设备档案与该逆变器匹配，需先确认其寄存器表。",
+      "modbus_device_class_unsupported": "该设备上报的设备大类未配置，无法读取；需先确认其寄存器表。",
+      "no_verified_profiles": "目前没有已验证的 Modbus 设备档案，因此无法添加本地逆变器。",
+      "modbus_identity_changed": "设备身份已变化，请重新配置设备。",
+      "modbus_role_unverified": "无法验证写入角色；设备保持只读。",
+      "modbus_source_device_missing": "该电站汇总未配置源设备。",
+      "modbus_no_devices": "完成设置前请至少添加一台逆变器。"
     },
     "abort": {
       "already_configured": "该 Felicity 账号已添加。请前往 设置 → 设备与服务 → Felicity Energy，点击“添加电站”（“添加设备”旁的 + 按钮）添加更多电站。",
@@ -50,7 +100,9 @@
       "reconfigure_not_supported": "此条目无法重新配置。",
       "account_change_not_supported": "此集成已为另一个账号设置。重新配置会保留现有账号；如需其他账号请新增一个集成。",
       "no_devices": "账号中没有独立逆变器或主机，无法连接。",
-      "no_plants": "该账号下没有找到设备。请在 Felicity App 中添加电站（需要主设备或独立逆变器）后重试。"
+      "no_plants": "该账号下没有找到设备。请在 Felicity App 中添加电站（需要主设备或独立逆变器）后重试。",
+      "modbus_no_source": "该电站没有设备子条目。",
+      "modbus_no_devices": "完成设置前请至少添加一台逆变器。"
     }
   },
   "options": {
@@ -68,10 +120,15 @@
     }
   },
   "selector": {
-    "auth_mode": {
+    "connection": {
       "options": {
-        "login": "使用邮箱和密码登录",
-        "demo": "演示模式（模拟数据，无需账号）"
+        "cloud": "云端连接 (Open-API)",
+        "local_tcp": "本地 TCP 连接"
+      }
+    },
+    "login_method": {
+      "options": {
+        "open_api": "邮箱地址 + Open-API 密码"
       }
     },
     "grid_power_sign": {
@@ -122,6 +179,24 @@
       "home_energy": {
         "name": "家庭用电量"
       },
+      "solar_month_energy": {
+        "name": "光伏发电量（本月）"
+      },
+      "grid_import_month_energy": {
+        "name": "电网购电量（本月）"
+      },
+      "grid_export_month_energy": {
+        "name": "电网售电量（本月）"
+      },
+      "battery_charge_month_energy": {
+        "name": "电池充电量（本月）"
+      },
+      "battery_discharge_month_energy": {
+        "name": "电池放电量（本月）"
+      },
+      "home_month_energy": {
+        "name": "家庭用电量（本月）"
+      },
       "collector_sn": {
         "name": "采集器序列号"
       },
@@ -130,6 +205,9 @@
       },
       "device_status": {
         "name": "设备状态"
+      },
+      "work_mode": {
+        "name": "工作模式"
       },
       "device_model": {
         "name": "设备型号"
@@ -181,11 +259,12 @@
       },
       "plant_battery_soc": {
         "name": "电站电池电量"
-      }
-    },
-    "binary_sensor": {
+      },
       "problem": {
         "name": "故障"
+      },
+      "alarm": {
+        "name": "告警"
       }
     },
     "select": {
@@ -224,21 +303,24 @@
     "plant": {
       "entry_type": "电站",
       "initiate_flow": {
-        "user": "添加电站",
-        "reconfigure": "重新配置电站"
+        "user": "添加电站"
       },
       "step": {
         "user": {
           "title": "添加电站",
-          "description": "选择此账号的另一个电站。",
+          "description": "选择此账号的另一个电站，或为本地 TCP 连接命名电站。",
           "data": {
-            "plants": "电站"
+            "plants": "电站",
+            "plant_id": "电站 ID",
+            "plant_name": "电站名称"
           }
         }
       },
       "abort": {
         "no_plants_left": "此账号的所有电站都已配置。",
-        "demo_not_supported": "演示模式只有一个模拟电站，无需添加。"
+        "demo_not_supported": "演示模式只有一个模拟电站，无需添加。",
+        "already_configured": "该电站已配置。",
+        "modbus_source_device_missing": "请先向该电站添加设备子条目。"
       },
       "error": {
         "no_plants_selected": "请选择一个电站。",
@@ -246,7 +328,61 @@
         "invalid_auth": "该配置的账号凭据被拒绝，请重新认证后再试。",
         "no_data": "该账号没有返回电站。",
         "api_error": "Felicity 云平台返回了意外的 API 错误。",
+        "already_configured": "该电站已配置。",
         "unknown": "意外错误，详情见 Home Assistant 日志。"
+      }
+    },
+    "modbus_device": {
+      "entry_type": "逆变器",
+      "initiate_flow": {
+        "user": "添加逆变器",
+        "reconfigure": "重新配置逆变器"
+      },
+      "step": {
+        "user": {
+          "title": "添加逆变器",
+          "description": "在本地网络中添加逆变器（试读一次），档案按设备回读的型号自动匹配。",
+          "data": {
+            "host": "IP 地址",
+            "port": "端口",
+            "plant_id": "电站",
+            "unit_id": "Modbus 单元号（默认 1）",
+            "device_name": "设备名称"
+          }
+        },
+        "reconfigure": {
+          "title": "重新配置逆变器",
+          "description": "更新该逆变器的地址，档案按设备回读的型号自动匹配。",
+          "data": {
+            "host": "IP 地址",
+            "port": "端口",
+            "plant_id": "电站",
+            "unit_id": "Modbus 单元号（默认 1）",
+            "device_name": "设备名称"
+          }
+        }
+      },
+      "abort": {
+        "modbus_source_device_missing": "请先添加电站子条目。",
+        "no_verified_profiles": "目前没有已验证的 Modbus 设备档案，因此无法再添加逆变器。",
+        "reconfigure_successful": "逆变器已更新。"
+      },
+      "error": {
+        "invalid_unit_id": "请输入 1 到 247 之间的 Modbus 单元号。",
+        "invalid_host": "请输入不带协议头或路径的主机名/IP 地址。",
+        "invalid_port": "请输入 1 到 65535 之间的 TCP 端口。",
+        "endpoint_taken": "该 IP、端口与单元号组合已配置。",
+        "modbus_unit_mismatch": "该单元号已被另一台逆变器使用。",
+        "modbus_register_rejected": "设备拒绝了寄存器读块，它不使用这套寄存器表。",
+        "modbus_profile_unmatched": "没有已验证的设备档案与该逆变器匹配。",
+        "modbus_device_class_unsupported": "不支持该设备大类。",
+        "no_modbus_data": "设备未返回可用测量值。",
+        "no_verified_profiles": "目前没有已验证的 Modbus 设备档案。",
+        "unsupported_profile": "设备档案未经验证。",
+        "modbus_hub_missing": "Modbus hub 未配置。",
+        "modbus_cannot_connect": "无法连接该 IP 地址与端口上的 Modbus 设备。",
+        "cannot_connect": "无法连接 Modbus 设备。",
+        "unknown": "意外错误，请查看 Home Assistant 日志。"
       }
     }
   },
@@ -254,6 +390,28 @@
     "unknown_device_family": {
       "title": "此逆变器型号暂不支持控制",
       "description": "型号 **{model}**（序列号 {device_sn}）尚无已确认的运行模式标签，因此未创建模式选择器。其他设置仍可用。请在 GitHub Issue 中报告型号和序列号，以便添加设备系列配置。"
+    },
+    "modbus_controls_unsupported": {
+      "title": "该 Modbus 设备无可用控制项",
+      "description": "设备 {device} 没有已验证的可写档案，未创建控制实体。"
+    },
+    "modbus_role_unverified": {
+      "title": "写入角色未验证",
+      "description": "设备 {device} 未报告已验证的主機或独立角色，写入已禁用。"
+    },
+    "modbus_source_device_missing": {
+      "title": "电站源设备缺失",
+      "description": "电站 {plant} 的源设备已被移除，请选择新的源设备。"
+    }
+  },
+  "services": {
+    "set_settings": {
+      "fields": {
+        "device_key": {
+          "name": "设备键",
+          "description": "Modbus 设备子条目 ID。Modbus 条目必填；Cloud 条目仍使用 plant_id。"
+        }
+      }
     }
   }
 }

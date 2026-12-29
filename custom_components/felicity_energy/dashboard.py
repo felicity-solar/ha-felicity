@@ -15,12 +15,13 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_registry import EVENT_ENTITY_REGISTRY_UPDATED
 
 from .const import (
-    BINARY_SENSOR_PROBLEM,
     CONF_CREATE_DASHBOARD,
+    CONF_PLANT_ID,
+    DAY_ENERGY_SENSORS,
     DOMAIN,
+    MONTH_ENERGY_SENSORS,
+    SENSOR_ALARM,
     SENSOR_AMBIENT_TEMP,
-    SENSOR_BATTERY_CHARGE_ENERGY,
-    SENSOR_BATTERY_DISCHARGE_ENERGY,
     SENSOR_BATTERY_MAX_CHARGED_CURRENT,
     SENSOR_BATTERY_MAX_DISCHARGE_CURRENT,
     SENSOR_BATTERY_POWER,
@@ -33,17 +34,16 @@ from .const import (
     SENSOR_GEN_AUTO_START_CHARGE_SOC,
     SENSOR_GRID_AUTO_EXIT_CHARGE_SOC,
     SENSOR_GRID_AUTO_START_CHARGE_SOC,
-    SENSOR_GRID_EXPORT_ENERGY,
-    SENSOR_GRID_IMPORT_ENERGY,
     SENSOR_GRID_POWER,
     SENSOR_HEAT_SINK_TEMP,
-    SENSOR_HOME_ENERGY,
     SENSOR_HOME_POWER,
     SENSOR_LAST_FAULT,
     SENSOR_OPERATED_MODE,
+    SENSOR_PROBLEM,
     SENSOR_RATED_POWER,
-    SENSOR_SOLAR_ENERGY,
     SENSOR_SOLAR_GENERATION_POWER,
+    SENSOR_WORK_MODE,
+    SUBENTRY_MODBUS_DEVICE,
     SUBENTRY_PLANT,
 )
 
@@ -81,7 +81,8 @@ _TEXTS: dict[str, dict[str, str]] = {
         "last_reported": "Last reported",
         "source": "Data source",
         "serial": "Serial number",
-        "energy_counters": "Energy counters (cumulative, kWh)",
+        "energy_counters": "Energy counters (today, kWh)",
+        "month_suffix": " (month)",
         "daily_energy": "Daily energy (7 days)",
         "monthly_energy": "Monthly energy (12 months)",
         "power_balance": "Power balance (7 days, hourly average)",
@@ -106,6 +107,7 @@ _TEXTS: dict[str, dict[str, str]] = {
         "soc": "State of charge",
         "problem": "Problem",
         "last_fault": "Last fault",
+        "alarm": "Alarm",
         "battery_power": "Battery (+ charging / \u2212 discharging)",
         "grid_power": "Grid (+ import / \u2212 export)",
         "battery_soc": "Battery state of charge",
@@ -170,7 +172,8 @@ _TEXTS: dict[str, dict[str, str]] = {
         "last_reported": "Letzte Meldung",
         "source": "Datenquelle",
         "serial": "Seriennummer",
-        "energy_counters": "Energiez\u00e4hler (kumuliert, kWh)",
+        "energy_counters": "Energiez\u00e4hler (heute, kWh)",
+        "month_suffix": " (Monat)",
         "daily_energy": "Tagesenergie (7 Tage)",
         "monthly_energy": "Monatsenergie (12 Monate)",
         "power_balance": "Leistungsbilanz (7 Tage, Stundenmittel)",
@@ -195,6 +198,7 @@ _TEXTS: dict[str, dict[str, str]] = {
         "soc": "Ladezustand",
         "problem": "St\u00f6rung",
         "last_fault": "Letzte St\u00f6rung",
+        "alarm": "Alarm",
         "battery_power": "Batterie (+ laden / \u2212 entladen)",
         "grid_power": "Netz (+ Bezug / \u2212 Einspeisung)",
         "battery_soc": "Batterieladezustand",
@@ -264,7 +268,8 @@ _TEXTS: dict[str, dict[str, str]] = {
         "last_reported": "最后上报",
         "source": "数据来源",
         "serial": "序列号",
-        "energy_counters": "电能计量（累计，kWh）",
+        "energy_counters": "电能计量（当日，kWh）",
+        "month_suffix": "（本月）",
         "daily_energy": "每日电量（7 天）",
         "monthly_energy": "每月电量（12 个月）",
         "power_balance": "功率平衡（7 天，每小时平均）",
@@ -289,6 +294,7 @@ _TEXTS: dict[str, dict[str, str]] = {
         "soc": "电池电量",
         "problem": "故障",
         "last_fault": "最近故障",
+        "alarm": "告警",
         "battery_power": "电池（+ 充电 / − 放电）",
         "grid_power": "电网（+ 输入 / − 输出）",
         "battery_soc": "电池电量",
@@ -355,6 +361,35 @@ def _entity_ids(
             sensor_key = unique_id.removeprefix(prefix)
             result[sensor_key] = entity.entity_id
     return result
+
+
+def _child_device_subentries(
+    entry: ConfigEntry, plant: ConfigSubentry
+) -> list[ConfigSubentry]:
+    """Device subentries belonging to a plant (Modbus multi-inverter)."""
+    plant_id = str(plant.data.get(CONF_PLANT_ID) or "")
+    return [
+        sub
+        for sub in entry.subentries.values()
+        if sub.subentry_type == SUBENTRY_MODBUS_DEVICE
+        and str(sub.data.get(CONF_PLANT_ID) or "") == plant_id
+    ]
+
+
+def _aggregate_device_ids(
+    hass: HomeAssistant, entry: ConfigEntry, plant: ConfigSubentry
+) -> dict[str, str]:
+    """Merge entity ids of all child inverters into the plant dashboard.
+
+    Plant totals come from the plant coordinator (already in ``plant``), while
+    device-level and energy sensors live on each device subentry. A shared key
+    keeps the first inverter's entity so the cards stay deterministic.
+    """
+    merged: dict[str, str] = {}
+    for device in _child_device_subentries(entry, plant):
+        for key, entity_id in _entity_ids(hass, entry, device).items():
+            merged.setdefault(key, entity_id)
+    return merged
 
 
 _CONTROL_ENTITY_KEYS = (
@@ -502,6 +537,8 @@ def _dashboard_config(
     dashboard never substitutes a zero.
     """
     ids = _entity_ids(hass, entry, subentry)
+    for key, entity_id in _aggregate_device_ids(hass, entry, subentry).items():
+        ids.setdefault(key, entity_id)
 
     def eid(key: str) -> str:
         fallback = f"sensor.{DOMAIN}_{key}"
@@ -518,9 +555,34 @@ def _dashboard_config(
         _energy_view(eid, texts),
         _diagnostics_view(eid, texts),
     ]
-    control_ids = _control_entity_ids(hass, entry, subentry)
-    if control_ids:
-        views.append(_controls_view(entry, subentry, control_ids, texts))
+    child_devices = _child_device_subentries(entry, subentry)
+    if child_devices:
+        # Local TCP plants own one device subentry per inverter; each editable
+        # controls page targets exactly one device (the service needs its
+        # device_key) and uses the same card as the cloud controls page.
+        for device in child_devices:
+            device_ids = _control_entity_ids(hass, entry, device)
+            if not device_ids:
+                continue
+            path = (
+                "controls"
+                if not any(view["path"].startswith("controls") for view in views)
+                else f"controls-{device.subentry_id[:8].lower()}"
+            )
+            views.append(
+                _controls_view(
+                    entry,
+                    subentry,
+                    device_ids,
+                    texts,
+                    device_key=device.subentry_id,
+                    path=path,
+                )
+            )
+    else:
+        control_ids = _control_entity_ids(hass, entry, subentry)
+        if control_ids:
+            views.append(_controls_view(entry, subentry, control_ids, texts))
     return {
         "title": subentry.title or entry.title,
         "views": views,
@@ -579,9 +641,15 @@ def _overview_view(eid: Callable[[str], str], texts: dict[str, str]) -> dict:
                     },
                     {
                         "type": "tile",
-                        "entity": eid(BINARY_SENSOR_PROBLEM),
+                        "entity": eid(SENSOR_PROBLEM),
                         "name": texts["problem"],
                         "icon": "mdi:alert-circle-outline",
+                    },
+                    {
+                        "type": "tile",
+                        "entity": eid(SENSOR_ALARM),
+                        "name": texts["alarm"],
+                        "icon": "mdi:alert-outline",
                     },
                 ],
             },
@@ -638,35 +706,32 @@ def _overview_view(eid: Callable[[str], str], texts: dict[str, str]) -> dict:
             {
                 "type": "entities",
                 "title": texts["device_messages"],
+                # Work mode is recorded by its own sensor, so its history is
+                # real. The other rows are display-only attributes: tapping
+                # them used to open the grid-power history of a shared entity.
                 "entities": [
+                    {
+                        "entity": eid(SENSOR_WORK_MODE),
+                        "name": texts["work_mode"],
+                    },
                     {
                         "entity": eid(SENSOR_LAST_FAULT),
                         "name": texts["last_fault"],
                     },
-                    {
-                        "type": "attribute",
-                        "entity": eid(SENSOR_GRID_POWER),
-                        "attribute": "work_mode",
-                        "name": texts["work_mode"],
-                    },
-                    {
-                        "type": "attribute",
-                        "entity": eid(SENSOR_GRID_POWER),
-                        "attribute": "last_reported",
-                        "name": texts["last_reported"],
-                    },
-                    {
-                        "type": "attribute",
-                        "entity": eid(SENSOR_GRID_POWER),
-                        "attribute": "source",
-                        "name": texts["source"],
-                    },
-                    {
-                        "type": "attribute",
-                        "entity": eid(SENSOR_GRID_POWER),
-                        "attribute": "device_sn",
-                        "name": texts["serial"],
-                    },
+                    *(
+                        {
+                            "type": "attribute",
+                            "entity": eid(SENSOR_WORK_MODE),
+                            "attribute": attribute,
+                            "name": texts[name_key],
+                            "tap_action": {"action": "none"},
+                        }
+                        for attribute, name_key in (
+                            ("last_reported", "last_reported"),
+                            ("source", "source"),
+                            ("device_sn", "serial"),
+                        )
+                    ),
                 ],
             },
         ],
@@ -674,21 +739,28 @@ def _overview_view(eid: Callable[[str], str], texts: dict[str, str]) -> dict:
 
 
 def _energy_view(eid: Callable[[str], str], texts: dict[str, str]) -> dict:
-    """Cumulative kWh counters plus day/month deltas."""
-    counters = [
-        {"entity": eid(SENSOR_SOLAR_ENERGY), "name": texts["solar_pv"]},
-        {"entity": eid(SENSOR_GRID_IMPORT_ENERGY), "name": texts["grid_import"]},
-        {"entity": eid(SENSOR_GRID_EXPORT_ENERGY), "name": texts["grid_export"]},
-        {
-            "entity": eid(SENSOR_BATTERY_CHARGE_ENERGY),
-            "name": texts["battery_charged"],
-        },
-        {
-            "entity": eid(SENSOR_BATTERY_DISCHARGE_ENERGY),
-            "name": texts["battery_discharged"],
-        },
-        {"entity": eid(SENSOR_HOME_ENERGY), "name": texts["home_consumption"]},
-    ]
+    """Day and month kWh counters; each chart uses its matching period entity."""
+    channel_names = (
+        "solar_pv",
+        "grid_import",
+        "grid_export",
+        "battery_charged",
+        "battery_discharged",
+        "home_consumption",
+    )
+
+    def rows(keys: tuple[str, ...]) -> list[dict[str, str]]:
+        return [
+            {
+                "entity": eid(key),
+                "name": texts[name]
+                + (texts["month_suffix"] if key in MONTH_ENERGY_SENSORS else ""),
+            }
+            for key, name in zip(keys, channel_names, strict=True)
+        ]
+
+    day_counters = rows(DAY_ENERGY_SENSORS)
+    month_counters = rows(MONTH_ENERGY_SENSORS)
     return {
         "title": texts["energy"],
         "path": "energy",
@@ -697,25 +769,23 @@ def _energy_view(eid: Callable[[str], str], texts: dict[str, str]) -> dict:
             {
                 "type": "entities",
                 "title": texts["energy_counters"],
-                "entities": counters,
+                "entities": day_counters,
             },
             {
-                "type": "statistics-graph",
+                "type": "custom:felicity-energy-bar-card",
                 "title": texts["daily_energy"],
                 "period": "day",
-                "days_to_show": 7,
-                "stat_types": ["change"],
-                "chart_type": "bar",
-                "entities": counters,
+                "periods": 7,
+                # The card shows the live counter for the current day/month
+                # and the long-term statistics for finished periods.
+                "entities": day_counters,
             },
             {
-                "type": "statistics-graph",
+                "type": "custom:felicity-energy-bar-card",
                 "title": texts["monthly_energy"],
                 "period": "month",
-                "days_to_show": 365,
-                "stat_types": ["change"],
-                "chart_type": "bar",
-                "entities": counters,
+                "periods": 12,
+                "entities": month_counters,
             },
             {
                 "type": "statistics-graph",
@@ -806,51 +876,57 @@ def _controls_view(
     subentry: ConfigSubentry,
     ids: dict[str, str],
     texts: dict[str, str],
+    *,
+    device_key: str | None = None,
+    path: str = "controls",
 ) -> dict:
     """Writable settings, only present when the option is enabled."""
+    card = {
+        "type": "custom:felicity-controls-card",
+        "entry_id": entry.entry_id,
+        "plant_id": str(subentry.data.get("plant_id") or subentry.subentry_id),
+        "strings": {
+            "title": texts["settings"],
+            "hint": texts["save_hint"],
+            "save": texts["save"],
+            "saving": texts["saving"],
+            "saved": texts["saved"],
+            "no_changes": texts["no_changes"],
+            "failed": texts["save_failed"],
+            "unavailable": texts["unavailable"],
+            "unknown": texts["unknown"],
+            "applied": texts["applied"],
+            "not_applied": texts["not_applied"],
+            "reading_back": texts["reading_back"],
+            "missing": texts["controls_missing"],
+        },
+        "labels": {
+            "operated_mode": texts["operating_mode"],
+            "grid_auto_start_charge_soc": texts["grid_start_soc"],
+            "grid_auto_exit_charge_soc": texts["grid_exit_soc"],
+            "gen_auto_start_charge_soc": texts["gen_start_soc"],
+            "gen_auto_exit_charge_soc": texts["gen_exit_soc"],
+            "battery_max_charged_current": texts["max_charge"],
+            "battery_max_discharge_current": texts["max_discharge"],
+        },
+        "entities": {
+            key.removeprefix("select_").removeprefix("number_"): ids[key]
+            for key in _CONTROL_ENTITY_KEYS
+            if key in ids
+        },
+    }
+    if device_key is not None:
+        card["device_key"] = device_key
     return {
         "title": texts["controls"],
-        "path": "controls",
+        "path": path,
         "icon": "mdi:tune-variant",
         "cards": [
             {
                 "type": "markdown",
                 "content": texts["controls_note"],
             },
-            {
-                "type": "custom:felicity-controls-card",
-                "entry_id": entry.entry_id,
-                "plant_id": str(subentry.data.get("plant_id") or subentry.subentry_id),
-                "strings": {
-                    "title": texts["settings"],
-                    "hint": texts["save_hint"],
-                    "save": texts["save"],
-                    "saving": texts["saving"],
-                    "saved": texts["saved"],
-                    "no_changes": texts["no_changes"],
-                    "failed": texts["save_failed"],
-                    "unavailable": texts["unavailable"],
-                    "unknown": texts["unknown"],
-                    "applied": texts["applied"],
-                    "not_applied": texts["not_applied"],
-                    "reading_back": texts["reading_back"],
-                    "missing": texts["controls_missing"],
-                },
-                "labels": {
-                    "operated_mode": texts["operating_mode"],
-                    "grid_auto_start_charge_soc": texts["grid_start_soc"],
-                    "grid_auto_exit_charge_soc": texts["grid_exit_soc"],
-                    "gen_auto_start_charge_soc": texts["gen_start_soc"],
-                    "gen_auto_exit_charge_soc": texts["gen_exit_soc"],
-                    "battery_max_charged_current": texts["max_charge"],
-                    "battery_max_discharge_current": texts["max_discharge"],
-                },
-                "entities": {
-                    key.removeprefix("select_").removeprefix("number_"): ids[key]
-                    for key in _CONTROL_ENTITY_KEYS
-                    if key in ids
-                },
-            },
+            card,
         ],
     }
 

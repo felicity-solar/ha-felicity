@@ -22,15 +22,23 @@ from homeassistant.const import (
     UnitOfTemperature,
 )
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .api_cloud import FelicitySnapshot
 from .const import (
+    BINARY_SENSOR_PROBLEM,
+    DAY_ENERGY_SENSORS,
+    DOMAIN,
+    MONTH_ENERGY_SENSORS,
+    SENSOR_ALARM,
     SENSOR_AMBIENT_TEMP,
     SENSOR_BATTERY_CHARGE_ENERGY,
+    SENSOR_BATTERY_CHARGE_MONTH_ENERGY,
     SENSOR_BATTERY_DISCHARGE_ENERGY,
+    SENSOR_BATTERY_DISCHARGE_MONTH_ENERGY,
     SENSOR_BATTERY_MAX_CHARGED_CURRENT,
     SENSOR_BATTERY_MAX_DISCHARGE_CURRENT,
     SENSOR_BATTERY_POWER,
@@ -44,10 +52,13 @@ from .const import (
     SENSOR_GRID_AUTO_EXIT_CHARGE_SOC,
     SENSOR_GRID_AUTO_START_CHARGE_SOC,
     SENSOR_GRID_EXPORT_ENERGY,
+    SENSOR_GRID_EXPORT_MONTH_ENERGY,
     SENSOR_GRID_IMPORT_ENERGY,
+    SENSOR_GRID_IMPORT_MONTH_ENERGY,
     SENSOR_GRID_POWER,
     SENSOR_HEAT_SINK_TEMP,
     SENSOR_HOME_ENERGY,
+    SENSOR_HOME_MONTH_ENERGY,
     SENSOR_HOME_POWER,
     SENSOR_LAST_FAULT,
     SENSOR_OPERATED_MODE,
@@ -56,12 +67,21 @@ from .const import (
     SENSOR_PLANT_GRID_POWER,
     SENSOR_PLANT_HOME_POWER,
     SENSOR_PLANT_SOLAR_POWER,
+    SENSOR_PROBLEM,
     SENSOR_RATED_POWER,
     SENSOR_SOLAR_ENERGY,
     SENSOR_SOLAR_GENERATION_POWER,
+    SENSOR_SOLAR_MONTH_ENERGY,
+    SENSOR_WORK_MODE,
 )
 from .coordinator import FelicityDataUpdateCoordinator
-from .entity import device_info_for, plant_device_info_for
+from .entity import (
+    device_info_for,
+    iter_device_targets,
+    iter_plant_targets,
+    plant_device_info_for,
+    sync_device_serial,
+)
 from .families import resolve_device_family
 
 
@@ -87,6 +107,26 @@ def _fault_text(warn) -> str | None:
         return None
     parts = [part for part in (warn.code, warn.name) if part]
     return " · ".join(parts) or None
+
+
+def _problem_code(data: FelicitySnapshot) -> str | None:
+    """Show only the fault code; the alarm has its own sensor now."""
+    if not data.warnings_available:
+        return None
+    faults = [warn for warn in data.warnings if warn.is_fault]
+    if faults:
+        return faults[0].code or faults[0].name or "-"
+    return "-"
+
+
+def _alarm_code(data: FelicitySnapshot) -> str | None:
+    """Show the alarm code independently of an active fault."""
+    if not data.warnings_available:
+        return None
+    alarms = [warn for warn in data.warnings if not warn.is_fault]
+    if alarms:
+        return alarms[0].code or alarms[0].name or "-"
+    return "-"
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -145,11 +185,13 @@ SENSORS: tuple[FelicitySensorEntityDescription, ...] = (
         icon="mdi:home-lightning-bolt",
         value_fn=lambda data: data.home_power_w,
     ),
+    # Day counters reset at local midnight via ``last_reset``; the entity
+    # reverts to TOTAL_INCREASING in the power-integration fallback.
     FelicitySensorEntityDescription(
         key=SENSOR_SOLAR_ENERGY,
         translation_key=SENSOR_SOLAR_ENERGY,
         device_class=SensorDeviceClass.ENERGY,
-        state_class=SensorStateClass.TOTAL_INCREASING,
+        state_class=SensorStateClass.TOTAL,
         native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
         suggested_display_precision=3,
         value_fn=lambda data: data.solar_energy_kwh,
@@ -158,7 +200,7 @@ SENSORS: tuple[FelicitySensorEntityDescription, ...] = (
         key=SENSOR_GRID_IMPORT_ENERGY,
         translation_key=SENSOR_GRID_IMPORT_ENERGY,
         device_class=SensorDeviceClass.ENERGY,
-        state_class=SensorStateClass.TOTAL_INCREASING,
+        state_class=SensorStateClass.TOTAL,
         native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
         suggested_display_precision=3,
         value_fn=lambda data: data.grid_import_energy_kwh,
@@ -167,7 +209,7 @@ SENSORS: tuple[FelicitySensorEntityDescription, ...] = (
         key=SENSOR_GRID_EXPORT_ENERGY,
         translation_key=SENSOR_GRID_EXPORT_ENERGY,
         device_class=SensorDeviceClass.ENERGY,
-        state_class=SensorStateClass.TOTAL_INCREASING,
+        state_class=SensorStateClass.TOTAL,
         native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
         suggested_display_precision=3,
         value_fn=lambda data: data.grid_export_energy_kwh,
@@ -176,7 +218,7 @@ SENSORS: tuple[FelicitySensorEntityDescription, ...] = (
         key=SENSOR_BATTERY_CHARGE_ENERGY,
         translation_key=SENSOR_BATTERY_CHARGE_ENERGY,
         device_class=SensorDeviceClass.ENERGY,
-        state_class=SensorStateClass.TOTAL_INCREASING,
+        state_class=SensorStateClass.TOTAL,
         native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
         suggested_display_precision=3,
         value_fn=lambda data: data.battery_charge_energy_kwh,
@@ -185,7 +227,7 @@ SENSORS: tuple[FelicitySensorEntityDescription, ...] = (
         key=SENSOR_BATTERY_DISCHARGE_ENERGY,
         translation_key=SENSOR_BATTERY_DISCHARGE_ENERGY,
         device_class=SensorDeviceClass.ENERGY,
-        state_class=SensorStateClass.TOTAL_INCREASING,
+        state_class=SensorStateClass.TOTAL,
         native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
         suggested_display_precision=3,
         value_fn=lambda data: data.battery_discharge_energy_kwh,
@@ -194,10 +236,65 @@ SENSORS: tuple[FelicitySensorEntityDescription, ...] = (
         key=SENSOR_HOME_ENERGY,
         translation_key=SENSOR_HOME_ENERGY,
         device_class=SensorDeviceClass.ENERGY,
-        state_class=SensorStateClass.TOTAL_INCREASING,
+        state_class=SensorStateClass.TOTAL,
         native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
         suggested_display_precision=3,
         value_fn=lambda data: data.home_energy_kwh,
+    ),
+    # Month counters reset on the first day of the local month.
+    FelicitySensorEntityDescription(
+        key=SENSOR_SOLAR_MONTH_ENERGY,
+        translation_key=SENSOR_SOLAR_MONTH_ENERGY,
+        device_class=SensorDeviceClass.ENERGY,
+        state_class=SensorStateClass.TOTAL,
+        native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+        suggested_display_precision=3,
+        value_fn=lambda data: data.solar_energy_month_kwh,
+    ),
+    FelicitySensorEntityDescription(
+        key=SENSOR_GRID_IMPORT_MONTH_ENERGY,
+        translation_key=SENSOR_GRID_IMPORT_MONTH_ENERGY,
+        device_class=SensorDeviceClass.ENERGY,
+        state_class=SensorStateClass.TOTAL,
+        native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+        suggested_display_precision=3,
+        value_fn=lambda data: data.grid_import_energy_month_kwh,
+    ),
+    FelicitySensorEntityDescription(
+        key=SENSOR_GRID_EXPORT_MONTH_ENERGY,
+        translation_key=SENSOR_GRID_EXPORT_MONTH_ENERGY,
+        device_class=SensorDeviceClass.ENERGY,
+        state_class=SensorStateClass.TOTAL,
+        native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+        suggested_display_precision=3,
+        value_fn=lambda data: data.grid_export_energy_month_kwh,
+    ),
+    FelicitySensorEntityDescription(
+        key=SENSOR_BATTERY_CHARGE_MONTH_ENERGY,
+        translation_key=SENSOR_BATTERY_CHARGE_MONTH_ENERGY,
+        device_class=SensorDeviceClass.ENERGY,
+        state_class=SensorStateClass.TOTAL,
+        native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+        suggested_display_precision=3,
+        value_fn=lambda data: data.battery_charge_energy_month_kwh,
+    ),
+    FelicitySensorEntityDescription(
+        key=SENSOR_BATTERY_DISCHARGE_MONTH_ENERGY,
+        translation_key=SENSOR_BATTERY_DISCHARGE_MONTH_ENERGY,
+        device_class=SensorDeviceClass.ENERGY,
+        state_class=SensorStateClass.TOTAL,
+        native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+        suggested_display_precision=3,
+        value_fn=lambda data: data.battery_discharge_energy_month_kwh,
+    ),
+    FelicitySensorEntityDescription(
+        key=SENSOR_HOME_MONTH_ENERGY,
+        translation_key=SENSOR_HOME_MONTH_ENERGY,
+        device_class=SensorDeviceClass.ENERGY,
+        state_class=SensorStateClass.TOTAL,
+        native_unit_of_measurement=UnitOfEnergy.KILO_WATT_HOUR,
+        suggested_display_precision=3,
+        value_fn=lambda data: data.home_energy_month_kwh,
     ),
     # Newest fault of ``deviceDataWarn`` as text, so the code and its meaning
     # end up in the recorder history (the problem binary sensor only flips
@@ -241,6 +338,27 @@ SENSORS: tuple[FelicitySensorEntityDescription, ...] = (
         translation_key=SENSOR_DEVICE_STATUS,
         entity_category=EntityCategory.DIAGNOSTIC,
         value_fn=lambda data: data.device_status,
+    ),
+    FelicitySensorEntityDescription(
+        key=SENSOR_WORK_MODE,
+        translation_key=SENSOR_WORK_MODE,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        icon="mdi:solar-power",
+        value_fn=lambda data: data.work_mode,
+    ),
+    FelicitySensorEntityDescription(
+        key=SENSOR_PROBLEM,
+        translation_key=SENSOR_PROBLEM,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        icon="mdi:alert-circle-outline",
+        value_fn=_problem_code,
+    ),
+    FelicitySensorEntityDescription(
+        key=SENSOR_ALARM,
+        translation_key=SENSOR_ALARM,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        icon="mdi:alert-outline",
+        value_fn=_alarm_code,
     ),
     FelicitySensorEntityDescription(
         key=SENSOR_DEVICE_MODEL,
@@ -374,16 +492,33 @@ async def async_setup_entry(
     entry: ConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
-    """Set up the sensors of every plant subentry."""
-    runtime = entry.runtime_data
+    """Set up device sensors and plant total sensors from their own coordinators."""
+    # Migration: the problem entity used to be a binary_sensor. Remove the old
+    # registry row so the text sensor can take over the same visible name.
+    registry = er.async_get(hass)
     for subentry in entry.subentries.values():
-        coordinator = runtime.coordinators.get(subentry.subentry_id)
-        if coordinator is None:
-            continue
+        old_entity_id = registry.async_get_entity_id(
+            "binary_sensor",
+            DOMAIN,
+            f"{subentry.subentry_id}_{BINARY_SENSOR_PROBLEM}",
+        )
+        if old_entity_id is not None:
+            registry.async_remove(old_entity_id)
+    for subentry, coordinator in iter_device_targets(entry):
         async_add_entities(
             (
                 FelicitySensor(coordinator, entry, subentry, description)
                 for description in SENSORS
+                if not description.plant
+            ),
+            config_subentry_id=subentry.subentry_id,
+        )
+    for subentry, coordinator in iter_plant_targets(entry):
+        async_add_entities(
+            (
+                FelicitySensor(coordinator, entry, subentry, description)
+                for description in SENSORS
+                if description.plant
             ),
             config_subentry_id=subentry.subentry_id,
         )
@@ -408,12 +543,40 @@ class FelicitySensor(CoordinatorEntity[FelicityDataUpdateCoordinator], SensorEnt
         self._subentry = subentry
         self._attr_unique_id = f"{subentry.subentry_id}_{description.key}"
 
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        sync_device_serial(self.hass, self._entry, self._subentry, self.coordinator)
+
     @property
     def native_value(self) -> float | str | int | None:
         """Return the normalised value, or None for a missing metric."""
         if self.coordinator.data is None:
             return None
         return self.entity_description.value_fn(self.coordinator.data)
+
+    @property
+    def state_class(self) -> SensorStateClass | str | None:
+        """Use ``total`` for day/month counters, ``total_increasing`` on fallback."""
+        key = self.entity_description.key
+        if key in DAY_ENERGY_SENSORS or key in MONTH_ENERGY_SENSORS:
+            data = self.coordinator.data
+            if data is not None and data.energy_reset_day is not None:
+                return SensorStateClass.TOTAL
+            return SensorStateClass.TOTAL_INCREASING
+        return self.entity_description.state_class
+
+    @property
+    def last_reset(self) -> datetime | None:
+        """Return the local day or month boundary for the counter."""
+        data = self.coordinator.data
+        if data is None:
+            return None
+        key = self.entity_description.key
+        if key in DAY_ENERGY_SENSORS:
+            return data.energy_reset_day
+        if key in MONTH_ENERGY_SENSORS:
+            return data.energy_reset_month
+        return None
 
     @property
     def options(self) -> list[str] | None:
@@ -505,4 +668,4 @@ class FelicitySensor(CoordinatorEntity[FelicityDataUpdateCoordinator], SensorEnt
         """Group all entities under the physical inverter or the plant."""
         if self.entity_description.plant:
             return plant_device_info_for(self._entry, self._subentry)
-        return device_info_for(self._entry, self._subentry, self.coordinator.device_sn)
+        return device_info_for(self._entry, self._subentry, self.coordinator)

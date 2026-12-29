@@ -550,6 +550,14 @@ def test_parse_device_power_maps_the_spec_fields() -> None:
     assert power.load_power_w == 2980.0
 
 
+def test_parse_power_accepts_bt_soc_service_fields() -> None:
+    device = parse_device_power({"data": {"btSOC": "55.5"}})
+    plant = parse_plant_power({"data": {"btSOC": "", "btSOC2": "66.6"}})
+
+    assert device.battery_soc == 55.5
+    assert plant.battery_soc == 66.6
+
+
 def test_parse_device_power_keeps_missing_values_empty() -> None:
     """A missing measurement stays None — never an invented 0."""
     power = parse_device_power({"code": 200, "data": {"deviceSn": "SN1"}})
@@ -578,6 +586,26 @@ def test_real_device_power_body_of_2026_11_11() -> None:
     assert power.raw["inverterPower"] == "-11760"
     assert power.raw["plantId"] == "P1"
     assert power.raw["smartLoadPower"] is None
+
+
+def test_parse_device_power_finds_a_nested_gateway_wrapper() -> None:
+    """An extra wrapper around the record must not turn valid values into empty."""
+    power = parse_device_power(
+        {
+            "code": 200,
+            "data": {
+                "powerData": {
+                    "deviceSn": "SN1",
+                    "pvPower": "1200",
+                    "meterPower": "400",
+                }
+            },
+        }
+    )
+
+    assert power.device_sn == "SN1"
+    assert power.pv_power_w == 1200.0
+    assert power.load_power_w == 400.0
 
 
 def test_resolve_grid_power_applies_the_ct_replacement() -> None:
@@ -856,9 +884,8 @@ async def test_client_sends_the_bearer_prefix_it_receives() -> None:
     await client.async_get_plants()
 
     assert session.requests[0]["headers"]["Authorization"] == "Bearer_abc"
-    # The data host is one switch point: the customer named open-api, the
-    # verified host is shine-api until an enabled account proves otherwise.
-    assert session.requests[0]["url"].startswith("https://shine-api.felicitysolar.com/")
+    # All /openApi/** calls use the node's open-api host (customer 2026-12-24).
+    assert session.requests[0]["url"].startswith("https://open-api.felicitysolar.com/")
 
 
 @pytest.mark.asyncio

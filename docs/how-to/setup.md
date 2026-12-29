@@ -3,7 +3,8 @@
 ## Prerequisites
 
 - Home Assistant 2025.1 or later
-- Access to the Felicity Cloud (`shine.felicitysolar.com`)
+- Access to the Felicity Cloud (`shine.felicitysolar.com`) **or** network
+  access to the inverters' Modbus TCP port (502 by default)
 
 ---
 
@@ -56,20 +57,23 @@ still be requested by sending the account address to their support.
 ### Sign in with e-mail and password
 
 1. Add integration.
-2. One dialog collects everything:
-   - **Server**: the Felicity Cloud node your account is registered on —
-     **International** (default) or **Europe**. The node follows the account,
-     not the location of the Home Assistant instance; accounts created through
-     the European portal live on the Europe node. A wrong node is reported as
-     wrong node is reported as "the Felicity Cloud refused this client generation"
-     (`server_upgrade_required`), not as a wrong password.
-   - **Authentication method**: sign-in with e-mail/password, or demo mode.
-   - **E-mail address** and **Open API password** of the Felicity Cloud account
-     (only needed for the sign-in mode; they stay empty in demo mode). See
-     [Which password do you need?](#which-password-do-you-need).
+2. **Connection type**: **Felicity Cloud** (default) or **Local TCP** →
+   **Submit**. Choosing **Local TCP** continues with
+   [Local Modbus TCP](#local-modbus-tcp) instead; the cloud fields are not
+   shown.
+3. **Cloud login** (Felicity Cloud only) asks in a second dialog:
+   - **Server**: the Felicity Cloud node your account is
+     registered on — **International** (default) or **Europe**. The node
+     follows the account, not the location of the Home Assistant instance;
+     accounts created through the European portal live on the Europe node. A
+     wrong node is reported as "the Felicity Cloud refused this client
+     generation" (`server_upgrade_required`), not as a wrong password.
+   - **Login method**: sign-in with e-mail/password.
+   - **E-mail address** and **Open API password** of the Felicity Cloud account.
+     See [Which password do you need?](#which-password-do-you-need).
 
    → **Submit**.
-3. **Select plants** — only shown when the account has more than one plant.
+4. **Select plants** — only shown when the account has more than one plant.
    With exactly one plant the integration takes it automatically. One config
    entry represents the account, one subentry each plant; a plant without an
    identifiable master or stand-alone inverter is not offered. If the account
@@ -88,10 +92,40 @@ still be requested by sending the account address to their support.
 > leaves Home Assistant. Only the resulting access and refresh tokens are stored
 > in the config entry.
 
-> **Node hosts:** International uses `shine-api.felicitysolar.com` and
-> `open-api.felicitysolar.com`, Europe uses `shine-api-eu.felicitysolar.com` and
-> `open-api-eu.felicitysolar.com`. The node is fixed for an entry; to switch it,
-> remove the entry and add the account again.
+> **Node hosts:** all `/openApi/**` calls (login, refresh and data) use
+> `open-api.felicitysolar.com` for International and
+> `open-api-eu.felicitysolar.com` for Europe. The `shine-api(-eu)` hosts are
+> kept only for legacy compatibility. The node is fixed for an entry; to switch
+> it, remove the entry and add the account again.
+
+### Local Modbus TCP
+
+No YAML `modbus` hub is needed: the integration opens the connection itself.
+
+1. Add integration → **Connection type: Local TCP** → **Submit**.
+   The verified register profile `ivgm8k_v1` (Felicity IVGM8K) ships with the
+   integration; only when no verified profile is registered at all does this
+   first dialog answer `no_verified_profiles` and keep the device form closed.
+2. Per inverter enter:
+   - **IP address** and **Port** (502 by default) of the inverter,
+   - **Plant name**: devices with the same name are merged into one plant,
+   - **Modbus unit** (optional, 1 by default) and **Device name** (optional).
+
+   Wrong input is reported on its field (`invalid_host`, `invalid_port`,
+   `invalid_unit_id`); an address pair that an existing entry already uses is
+   rejected with `endpoint_taken`.
+3. The dialog reads the device once and matches the register profile from the
+   reported model. A model without a unique verified profile stops with
+   `modbus_profile_unmatched` (or `no_verified_profiles` when no profile is
+   registered at all) instead of guessing a register layout; an unreachable
+   address reports `modbus_cannot_connect`. The IVGM8K document declares no
+   model string register, so `ivgm8k_v1` currently applies to the only verified
+   layout; a second model needs its own profile plus a model-discerning
+   register.
+4. Repeat for further inverters (**Add another device?**); the confirmation
+   step lists the merged plants before the entry is created.
+
+Further inverters can be added later from the entry's subentry menu.
 
 ### If the sign-in is rejected
 
@@ -105,12 +139,12 @@ about your input — check the log and the integration version.
 
 ### Demo mode
 
-1. Add integration.
-2. Choose **Demo mode (simulated values, no credentials)** → **OK**.
+Demo entries (simulated values, no credentials) are created by the preview
+provisioning automation, not through the setup dialog — the dialog only offers
+**Felicity Cloud** and **Local TCP**. Once such an entry exists, all sensors
+are created immediately with simulated values.
 
-All sensors are created immediately with simulated values.
-
-<!-- screenshot: auth mode selection -->
+<!-- screenshot: connection type selection -->
 
 ---
 

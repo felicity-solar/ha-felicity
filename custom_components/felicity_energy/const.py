@@ -9,7 +9,7 @@ from typing import Any, Final
 
 DOMAIN: Final = "felicity_energy"
 NAME: Final = "Felicity Energy"
-VERSION: Final = "0.19.1"
+VERSION: Final = "0.20.0"
 
 # Configuration keys ---------------------------------------------------------
 CONF_AUTH_MODE: Final = "auth_mode"
@@ -26,12 +26,42 @@ CONF_PLANT_ID: Final = "plant_id"
 CONF_GRID_POWER_SIGN: Final = "grid_power_sign"
 CONF_SCAN_INTERVAL: Final = "scan_interval"
 CONF_CREATE_DASHBOARD: Final = "create_dashboard"
-# Opt-in for the write path (select/number entities). Default off: an update
-# must never turn a read-only installation into one that can send commands.
+# Write path (select/number entities).  Default ON; only an explicit false
+# removes the control entities (customer decision 2026-11-17).
 CONF_ENABLE_CONTROLS: Final = "enable_controls"
+# Service field selecting one device in a multi-device plant (Modbus required).
+CONF_DEVICE_KEY: Final = "device_key"
 
-# Config-entry subentry type: one subentry per plant (customer scope).
+# Config-entry subentry types: one subentry per plant (customer scope), plus
+# one per Modbus inverter.  A Modbus entry may hold both types.
 SUBENTRY_PLANT: Final = "plant"
+SUBENTRY_MODBUS_DEVICE: Final = "modbus_device"
+
+# Modbus connection keys -----------------------------------------------------
+# Legacy: entries created before 0.18.0-final used a YAML ``modbus`` hub. The
+# runtime still resolves those; the config flow no longer offers them.
+CONF_MODBUS_HUB_NAME: Final = "hub_name"
+CONF_MODBUS_DEFAULT_PROFILE: Final = "default_profile"
+CONF_MODBUS_UNIT_ID: Final = "unit_id"
+CONF_MODBUS_PROFILE: Final = "profile"
+CONF_MODBUS_DEVICE_TYPE: Final = "device_type"
+CONF_MODBUS_DEVICE_SUB_TYPE: Final = "device_sub_type"
+CONF_MODBUS_DEVICE_NAME: Final = "device_name"
+CONF_MODBUS_ROLE_HINT: Final = "role_hint"
+CONF_MODBUS_GRID_SOURCE: Final = "grid_source_device"
+CONF_MODBUS_HOME_SOURCE: Final = "home_source_device"
+CONF_MODBUS_SOC_SOURCE: Final = "soc_source_device"
+# Local TCP: the integration owns the connection, so the endpoint is stored per
+# device and never inferred from a YAML hub.
+CONF_MODBUS_HOST: Final = "host"
+CONF_MODBUS_PORT: Final = "port"
+DEFAULT_MODBUS_PORT: Final = 502
+
+# Connection variants offered by the setup dialog -----------------------------
+CONF_CONNECTION: Final = "connection"
+CONNECTION_CLOUD: Final = "cloud"
+CONNECTION_LOCAL_TCP: Final = "local_tcp"
+CONNECTION_MODES: Final = (CONNECTION_CLOUD, CONNECTION_LOCAL_TCP)
 
 # Configuration keys (login mode) --------------------------------------------
 CONF_USERNAME: Final = "username"
@@ -43,7 +73,17 @@ CONF_PASSWORD: Final = "password"
 # Authentication modes -------------------------------------------------------
 AUTH_MODE_DEMO: Final = "demo"
 AUTH_MODE_LOGIN: Final = "login"
+AUTH_MODE_MODBUS: Final = "modbus"
+# Cloud client modes only.  ``FelicityClientConfig.from_mapping`` validates
+# against this tuple, so Modbus must NOT be added here: create_provider() may
+# only build a cloud client for login/demo entries.
 AUTH_MODES: Final = (AUTH_MODE_LOGIN, AUTH_MODE_DEMO)
+# All modes offered by the config flow, including the local data source.
+AUTH_MODES_WITH_MODBUS: Final = (
+    AUTH_MODE_LOGIN,
+    AUTH_MODE_DEMO,
+    AUTH_MODE_MODBUS,
+)
 
 # Bumped when the config-entry data or the unique_id scheme changes; read by
 # __init__.async_migrate_entry and ConfigFlow.VERSION.
@@ -61,22 +101,21 @@ GRID_POWER_SIGNS: Final = (
 DEFAULT_API_BASE_URL: Final = "https://shine-api.felicitysolar.com"
 OPEN_API_BASE_URL: Final = "https://open-api.felicitysolar.com"
 
-# Host for the ``/openApi/**`` data calls. The customer named ``open-api`` as the
-# real host (2026-11-12), but that host answers ``401`` for data calls in
-# practice while ``shine-api`` works, so the switch stays here as a one-liner
-# until an enabled account verifies it (OPEN_API_QUESTIONS.md §13). The value
-# below is the International node; ``resolve_server`` returns the node's own
-# legacy host for every other node.
-OPEN_API_DATA_BASE_URL: Final = DEFAULT_API_BASE_URL
+# Host for the ``/openApi/**`` data calls. Customer decision 2026-12-24: every
+# ``/openApi/**`` call (login, refresh and data) uses the node's ``open-api``
+# host. ``shine-api`` is kept only as the legacy ``api_base_url`` for backwards
+# compatibility. The value below is the International node; ``resolve_server``
+# returns the node's own ``open-api`` host for every other node.
+OPEN_API_DATA_BASE_URL: Final = OPEN_API_BASE_URL
 
 # Cloud nodes ----------------------------------------------------------------
 # Felicity serves the same API from two nodes and the account decides which one
 # answers (Felicity "Base URL / Choose Your Node", 2026-12-04): the
 # International node for every country that is not listed for Europe, and the
-# Europe node for the European ones. Each node pairs the data host
-# (``shine-api``, which serves ``/openApi/data/**``) with the login host
-# (``open-api``); both EU hosts answer with the same gateway responses as the
-# international pair, so the node selects the whole set.
+# Europe node for the European ones. Each node pairs the ``open-api`` host
+# (login, refresh and all ``/openApi/**`` data calls) with the legacy
+# ``shine-api`` host; both EU hosts answer with the same gateway responses as
+# the international pair, so the node selects the whole set.
 SERVER_INTERNATIONAL: Final = "international"
 SERVER_EUROPE: Final = "europe"
 SERVERS: Final = (SERVER_INTERNATIONAL, SERVER_EUROPE)
@@ -105,10 +144,13 @@ DEFAULT_TIMEOUT: Final = 20
 TOKEN_REFRESH_MARGIN: Final = 60
 
 # Platforms ------------------------------------------------------------------
-PLATFORMS: Final = ("sensor", "binary_sensor", "select", "number")
+PLATFORMS: Final = ("sensor", "select", "number")
 
 # Entity keys ----------------------------------------------------------------
+# Kept for migrating the retired binary_sensor entity into the text sensor.
 BINARY_SENSOR_PROBLEM: Final = "problem"
+SENSOR_PROBLEM: Final = "problem"
+SENSOR_ALARM: Final = "alarm"
 SENSOR_SOLAR_GENERATION_POWER: Final = "solar_generation_power"
 SENSOR_BATTERY_SOC: Final = "battery_soc"
 SENSOR_BATTERY_POWER: Final = "battery_power"
@@ -121,10 +163,37 @@ SENSOR_BATTERY_CHARGE_ENERGY: Final = "battery_charge_energy"
 SENSOR_BATTERY_DISCHARGE_ENERGY: Final = "battery_discharge_energy"
 SENSOR_HOME_ENERGY: Final = "home_energy"
 
+# Day and month energy counters. Day counters reset at local midnight and are
+# exposed with ``state_class=total`` + ``last_reset``; month counters reset on
+# the first day of the month. Both feed the corresponding dashboard charts.
+DAY_ENERGY_SENSORS: Final = (
+    SENSOR_SOLAR_ENERGY,
+    SENSOR_GRID_IMPORT_ENERGY,
+    SENSOR_GRID_EXPORT_ENERGY,
+    SENSOR_BATTERY_CHARGE_ENERGY,
+    SENSOR_BATTERY_DISCHARGE_ENERGY,
+    SENSOR_HOME_ENERGY,
+)
+SENSOR_SOLAR_MONTH_ENERGY: Final = "solar_month_energy"
+SENSOR_GRID_IMPORT_MONTH_ENERGY: Final = "grid_import_month_energy"
+SENSOR_GRID_EXPORT_MONTH_ENERGY: Final = "grid_export_month_energy"
+SENSOR_BATTERY_CHARGE_MONTH_ENERGY: Final = "battery_charge_month_energy"
+SENSOR_BATTERY_DISCHARGE_MONTH_ENERGY: Final = "battery_discharge_month_energy"
+SENSOR_HOME_MONTH_ENERGY: Final = "home_month_energy"
+MONTH_ENERGY_SENSORS: Final = (
+    SENSOR_SOLAR_MONTH_ENERGY,
+    SENSOR_GRID_IMPORT_MONTH_ENERGY,
+    SENSOR_GRID_EXPORT_MONTH_ENERGY,
+    SENSOR_BATTERY_CHARGE_MONTH_ENERGY,
+    SENSOR_BATTERY_DISCHARGE_MONTH_ENERGY,
+    SENSOR_HOME_MONTH_ENERGY,
+)
+
 # Diagnostic sensors fed by the Open API (deviceDataBasic / deviceSetting).
 SENSOR_LAST_FAULT: Final = "last_fault"
 SENSOR_COLLECTOR_SN: Final = "collector_sn"
 SENSOR_DEVICE_STATUS: Final = "device_status"
+SENSOR_WORK_MODE: Final = "work_mode"
 SENSOR_DEVICE_MODEL: Final = "device_model"
 SENSOR_FIRMWARE_VERSION: Final = "firmware_version"
 SENSOR_RATED_POWER: Final = "rated_power"
@@ -234,14 +303,14 @@ def resolve_server(server: str | None) -> tuple[str, str, str]:
     """Return the base URLs of one node: legacy, Open API, Open API data.
 
     Unknown or missing values fall back to the International node, so an entry
-    written before the node selection existed keeps working unchanged. The data
-    host is the node's legacy host because ``/openApi/**`` data calls answer
-    ``401`` on the ``open-api`` host (see ``OPEN_API_DATA_BASE_URL``).
+    written before the node selection existed keeps working unchanged. All
+    ``/openApi/**`` calls use the node's ``open-api`` host (login, refresh and
+    data); the legacy host is kept only in the first slot for compatibility.
     """
     api_base, open_api_base = SERVER_ENDPOINTS.get(
         server or DEFAULT_SERVER, SERVER_ENDPOINTS[DEFAULT_SERVER]
     )
-    return api_base, open_api_base, api_base
+    return api_base, open_api_base, open_api_base
 
 
 def node_code(server: str | None) -> str:

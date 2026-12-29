@@ -1,4 +1,4 @@
-# Design: Felicity Energy v0.19.1
+# Design: Felicity Energy v0.20.0
 
 This document describes the complete architecture, the data flows, the
 error strategy, the test strategy and the CI/CD topology of the integration.
@@ -6,9 +6,10 @@ It is written to serve both as a blueprint and as an operations manual.
 
 - Repository: `https://github.com/felicity-solar/ha-felicity`
 - Integration Domain: `felicity_energy`
-- Version: `0.19.1`
+- Version: `0.20.0`
 - Target Home Assistant: `>= 2025.1` (developed and tested against 2026.12.1)
-- IoT Class: `cloud_polling`
+- IoT Class: `local_polling` (pragmatic compromise for the hybrid cloud/Modbus
+  integration; cloud remains fully supported — see `docs/MODBUS_DESIGN.md`)
 
 ---
 
@@ -28,13 +29,18 @@ It is written to serve both as a blueprint and as an operations manual.
 7. Guarded control of the device settings (`operatedMode`, SOC and
    current limits) via HA entities — on by default, masters/stand-alone only,
    with rate limit, local validation and read-back.
+8. An optional local Modbus-TCP data source behind the same `FelicitySnapshot`
+   interface. The setup dialog collects IP/port per inverter and the integration
+   owns the connection (no YAML hub needed); devices sharing a plant name are
+   merged into one plant, with per-device and per-plant coordinators. See
+   `docs/MODBUS_DESIGN.md`.
 
 ### 1.2 Non-goals
 
 - Automatic or unattended writing; every write is triggered by an explicit
   entity change or service call.
 - Writing to slaves or battery packs.
-- Local Modbus connection.
+- Scanning the whole Modbus unit range automatically; units are added explicitly.
 - Energy balance sensors directly from accumulated cloud fields (the current
   kWh sensors are integrated from the power values).
 - Complete mapping of all Felicity device types.
@@ -106,6 +112,14 @@ Open API read.
 - `devicePowerData` is mandatory: without it there is no live value.
   A rejection (`401`/`403`/`code 998`) means the account is not enabled for the
   Open API → `FelicityNoDataError` (entities `unavailable`), never a reauth loop.
+- A regular `devicePowerData` answer without current values (offline device or
+  between uploads) is a temporary state: the poll reports
+  `FelicityNoDataError` and the entities stay `unavailable`. During setup the
+  config flow accepts such a plant and creates the entry, and the entry setup
+  loads it with `unavailable` entities instead of staying in setup retry; only
+  a rejected endpoint (`FelicityOpenApiDisabledError`) blocks it. The
+  coordinator keeps polling, so the entities fill in as soon as the device
+  reports values. No values are invented.
 - The diagnostics (`deviceDataBasic`, `deviceSetting`), the history and the
   warnings degrade per endpoint: a rejection is remembered for the session, one
   warning is logged, and the affected sensors stay `unknown` while the live
@@ -128,8 +142,8 @@ Open API read.
 | Property | Value |
 | --- | --- |
 | Node (`server` in the entry) | `international` (default) or `europe`; the node decides both hosts below and is part of the `unique_id` |
-| Base URL (data calls) | International: `https://shine-api.felicitysolar.com`, Europe: `https://shine-api-eu.felicitysolar.com` |
-| Base URL (login/refresh) | International: `https://open-api.felicitysolar.com`, Europe: `https://open-api-eu.felicitysolar.com` |
+| Base URL (all `/openApi/**` calls) | International: `https://open-api.felicitysolar.com`, Europe: `https://open-api-eu.felicitysolar.com` |
+| Legacy base URL (unused, kept for compatibility) | International: `https://shine-api.felicitysolar.com`, Europe: `https://shine-api-eu.felicitysolar.com` |
 | Auth header (data calls) | `Authorization: Bearer_<token>`; login and refresh send no auth header |
 | Additional headers | `lang: en_US`, `Lang: en_US`, `X-User-Permission: HomeAssistant`, `Node: INT`/`EU`, `Accept: application/json` |
 | Success envelope | `{ "code": 200, "message": "...", "data": ... }` |
@@ -218,6 +232,7 @@ maps the documented records directly:
 | Device status | `deviceDataBasic.status` | `FT`/`NM`/`AL`/`OL`/`NR` → `fault`/`normal`/`alarm`/`offline`/`inventory` |
 | Settings | `deviceSetting.*` | display-only sensors, no validation |
 | Work mode, timestamp | `deviceDataHistory.dataList` | `workMode` (numeric enum → `WORK_MODE_LABELS`) and `deviceDataTime` (device local time); vendor answer 2026-12-09 |
+| Day energy (6 channels) | `plantDataEnergy` / `deviceDataEnergy` | `generateEnergy`, `gridInput`, `feedOutput`, `batCharEnergy`, `batDisEnergy`, `gridTiedEnergy`; `state_class: total` + local-midnight `last_reset` |
 
 ### 4.4 Signs
 
@@ -266,9 +281,13 @@ account credentials and stores only the resulting tokens.
 
 ### 5.2 Login mode
 
-1. One dialog asks for the node, the authentication method and the credentials
-   (`config_flow.py::async_step_user`); reauth and reconfigure keep the shorter
-   credentials form (`async_step_login`) because the node comes from the entry.
+1. The first dialog only asks for the **connection type**
+   (`config_flow.py::async_step_user`); **Felicity Cloud** continues to
+   `async_step_cloud_login`, which asks for the node, the authentication method
+   and the credentials. **Local TCP** continues to `async_step_tcp_device`
+   instead (see `docs/MODBUS_DESIGN.md` §6). Reauth and reconfigure keep the
+   shorter credentials form (`async_step_login`) because the node comes from the
+   entry.
 2. `async_login()` sends a single `POST /openApi/sec/login` to the node's
    `open-api` host with the **RSA-encrypted account password** (PKCS#1 v1.5,
    Felicity's public key) and receives the token pair plus both expiry times.
@@ -342,16 +361,63 @@ An old value displayed as current can trigger an automation
 that is based on a state long gone. `unavailable` is
 visible, honest and cleanly handled by HA automations.
 
-### 6.2 Energy integration and persistence
+### 6.2 Energy counters, day/month boundaries and persistence
 
-`energy.py` integrates the power values with the trapezoidal rule:
+The six energy channels prefer **native day and month counters**:
+
+- Cloud: `plantDataEnergy` (plant aggregate) or `deviceDataEnergy`
+  (selected inverter) for the current day's `generateEnergy`, `gridInput`,
+  `feedOutput`, `batCharEnergy`, `batDisEnergy` and `gridTiedEnergy`. The
+  cloud has no month counters, so the month value is the sum of the measured
+  day totals of the current month (persisted per day in `.storage`; missed
+  days are absent rather than extrapolated).
+- Local TCP (IVGM8K): the day registers (`0x11B1`, `0x11B6`, `0x11BB`,
+  `0x11C0`, `0x11C7`, `0x11CC`, `0x11DB`, `0x11E0`, `0x11F4`) and the month
+  registers (`0x11B2`, `0x11B7`, `0x11BC`, `0x11C1`, `0x11C8`, `0x11CD`,
+  `0x11DC`, `0x11E1`, `0x11F5`), scale `0.1 kWh` (mapping sheet `HomeAssistant
+  ModbusTCP协议 V1.1`, 2026-12-29). Some IVGM6K firmware returns a corrupt
+  high word in `0x11F5`/`0x11F6` (3208 -> 21,027,426.8 kWh) and in the
+  lifetime counter `0x11AF`/`0x11B0` (93,404,065.9 kWh), so snapshot
+  validation rejects values above 100,000 kWh (or above the lifetime counter
+  when that one is plausible). On rejection the tracker falls back to summing
+  the measured day totals (persisted in `.storage` across restarts). These blocks are optional
+  and probed once per device: a Modbus exception response removes only that
+  channel's block, so older gateways keep polling their base registers. If a
+  device refuses the day/month blocks but still serves the lifetime counters
+  (`0x1195`–`0x11B0`), the tracker derives day/month deltas from those counters
+  using persisted baselines (last lifetime value before local midnight / first
+  of the month). A channel with neither day/month registers nor a lifetime
+  counter stays `unknown`; it is never replaced with integrated power or a `0`
+  substitute.
+
+When native counters are available, the entities use
+`state_class: total` with `last_reset` set to local midnight (day) or the
+first of the current month at local midnight (month). Home Assistant's
+statistics `change` is then the difference since that explicit boundary, so a
+missed 00:00 poll or a multi-day outage cannot corrupt the daily/monthly
+delta. Totals are also persisted in
+`.storage/felicity_energy.<entry_id>.energy` (data epoch 8, clearing the
+older `total_increasing` series) and survive a restart. The automatic
+dashboard charts use the custom `felicity-energy-bar-card`: finished days and
+months come from the `state` statistic of the long-term statistics (the counter
+value at the end of the period), while the current day/month is the live entity
+state. This keeps today's bar equal to the entity value even though the
+recorder only compiles the hourly long-term statistics after the full hour, and
+a newly added entity shows its bar immediately. On the power-integration
+fallback (`total_increasing`) the card shows the daily/monthly `change` from the
+statistics instead, and derives the current period from the live cumulative
+value.
+
+If neither a day nor a month counter is available, `energy.py` falls back to
+integrating power with the trapezoidal rule:
 
 ```text
 kWh += (P_prev + P_now) / 2 × Δt_h / 1000
 ```
 
-- The state (totals, last timestamp, last power values) lives in
-  `.storage/felicity_energy.<entry_id>.energy`.
+- On this fallback path the entities switch back to
+  `state_class: total_increasing` and expose no `last_reset`, because the
+  accumulated value has no real reset boundary.
 - A missing power value pauses only that channel; no
   energy is invented.
 - If the gap is larger than `max(300 s, poll interval)`, the
@@ -387,12 +453,21 @@ device.
 | `battery_power` | Battery charge/discharge power | `W` | `power` | `measurement` |
 | `grid_power` | Grid import/export power | `W` | `power` | `measurement` |
 | `home_power` | House load | `W` | `power` | `measurement` |
-| `solar_energy` | Solar energy | `kWh` | `energy` | `total_increasing` |
-| `grid_import_energy` | Grid import energy | `kWh` | `energy` | `total_increasing` |
-| `grid_export_energy` | Grid export energy | `kWh` | `energy` | `total_increasing` |
-| `battery_charge_energy` | Battery charge energy | `kWh` | `energy` | `total_increasing` |
-| `battery_discharge_energy` | Battery discharge energy | `kWh` | `energy` | `total_increasing` |
-| `home_energy` | Home consumption energy | `kWh` | `energy` | `total_increasing` |
+| `solar_energy` | Solar energy (today) | `kWh` | `energy` | `total` + `last_reset` |
+| `grid_import_energy` | Grid import energy (today) | `kWh` | `energy` | `total` + `last_reset` |
+| `grid_export_energy` | Grid export energy (today) | `kWh` | `energy` | `total` + `last_reset` |
+| `battery_charge_energy` | Battery charge energy (today) | `kWh` | `energy` | `total` + `last_reset` |
+| `battery_discharge_energy` | Battery discharge energy (today) | `kWh` | `energy` | `total` + `last_reset` |
+| `home_energy` | Home consumption energy (today) | `kWh` | `energy` | `total` + `last_reset` |
+| `solar_month_energy` | Solar energy (month) | `kWh` | `energy` | `total` + `last_reset` |
+| `grid_import_month_energy` | Grid import energy (month) | `kWh` | `energy` | `total` + `last_reset` |
+| `grid_export_month_energy` | Grid export energy (month) | `kWh` | `energy` | `total` + `last_reset` |
+| `battery_charge_month_energy` | Battery charge energy (month) | `kWh` | `energy` | `total` + `last_reset` |
+| `battery_discharge_month_energy` | Battery discharge energy (month) | `kWh` | `energy` | `total` + `last_reset` |
+| `home_month_energy` | Home consumption energy (month) | `kWh` | `energy` | `total` + `last_reset` |
+
+On the power-integration fallback all twelve entities report
+`total_increasing` without `last_reset`.
 
 Sixteen further sensors are pure diagnostic entities from the Open API
 (`entity_category: diagnostic`): `collector_sn`, `device_status`,
@@ -521,7 +596,12 @@ remain, because field names and semantics are family-independent (only the range
 differ, and those also come from `params`).
 
 The controller lives in `entry.runtime_data.writes` and is therefore shared
-across the account. The demo instance accepts writes and keeps them for the read-back,
+across the account. Local TCP devices use the same entities and the same
+`felicity-controls-card`; their ranges and mode labels come from the verified
+register profile (`modbus_profiles.py`), and a plant with several inverters
+gets one Controls view per writable device targeting its `device_key`.
+IVGM8K declares the single-unit `standalone` role because its protocol has no
+role register. The demo instance accepts writes and keeps them for the read-back,
 so that the PR environment shows the entities without controlling a real device.
 
 ---
@@ -877,10 +957,8 @@ so a guessed number cannot end up in any entity.
 
 ### 16.2 Other obvious next steps
 
-1. **Accumulated cloud energy fields** from `plantDataEnergy`/`deviceDataEnergy`
-   as an alternative to the local integration.
+1. **Accumulated cloud energy fields** — implemented; see §6.2.
 2. **Diagnostic sensors** for work mode, temperature, load.
-3. **Local Modbus client** as a second data provider behind the same
-   `FelicitySnapshot` interface.
+3. **Local Modbus client** — implemented in 0.18.0; see `docs/MODBUS_DESIGN.md`.
 4. **Configurable entity selection** via the options flow.
 5. **`hassfest` job** in CI, as soon as an HA core checkout is available.

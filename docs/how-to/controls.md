@@ -11,8 +11,11 @@ app.
 
 ## Steps
 
-Controls are on by default. Each plant has one `select` and six `number`
+Controls are on by default. Each cloud plant has one `select` and six `number`
 entities (category *Configuration*), plus a **Controls** view on the dashboard.
+Local TCP devices get the same entities and the same editable **Controls**
+card; a plant with several inverters gets one Controls view per writable
+device, targeting its own `device_key`.
 
 To turn them off: **Settings → Devices & Services → Felicity Energy →
 Configure** → disable **Controls** → save. The entities and their registry
@@ -56,7 +59,11 @@ when you press **Save**. The same batch is available as the service
 The actual ranges and the mode labels come from the device
 (`deviceSetting/params`). If the device reports no labels and the model family
 is not confirmed, **no** mode select is created; **Settings → Repairs** shows a
-notice with model and serial. The numeric entities remain available.
+notice with model and serial. The numeric entities remain available. Local TCP
+uses the verified register profile (`modbus_profiles.py`); for IVGM8K the
+profile uses the documented ranges and the single-unit `standalone` role, as
+the protocol has no role register. Range validation still happens locally and
+the value is read back from the device after 30 s.
 
 ---
 
@@ -67,7 +74,7 @@ notice with model and serial. The numeric entities remain available.
 - **Masters and stand-alone devices only.** Slaves and unknown roles are
   refused locally.
 - **At most two writes per minute and device.**
-- **Only the changed field** is sent to the cloud.
+- **Only the changed field** is sent to the device or cloud.
 - **No invented values:** the value is read back after 30 seconds. If it did
   not change, the write failed — the entity keeps showing the value the device
   actually reports.

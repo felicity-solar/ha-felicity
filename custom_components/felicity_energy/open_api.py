@@ -96,6 +96,7 @@ _SETTING_GRID_EXIT_KEYS = ("gridAutoExitChargeSoc", "grid_auto_exit_charge_soc")
 _SETTING_GEN_START_KEYS = ("genAutoStartChargeSoc", "gen_auto_start_charge_soc")
 _SETTING_GEN_EXIT_KEYS = ("genAutoExitChargeSoc", "gen_auto_exit_charge_soc")
 _SETTING_BATT_CHARGE_KEYS = ("batteryMaxChargedCurrent", "battery_max_charged_current")
+_SOC_KEYS = ("emsSoc", "soc", "batterySoc", "battSoc", "btSOC", "btSOC2")
 _SETTING_BATT_DISCHARGE_KEYS = (
     "batteryMaxDischargeCurrent",
     "battery_max_discharge_current",
@@ -370,6 +371,16 @@ class DeviceEnergy:
     battery_charge_kwh: float | None = None
     battery_discharge_kwh: float | None = None
     home_kwh: float | None = None
+    # Optional running totals of the current month (native Modbus registers).
+    solar_month_kwh: float | None = None
+    grid_import_month_kwh: float | None = None
+    grid_export_month_kwh: float | None = None
+    battery_charge_month_kwh: float | None = None
+    battery_discharge_month_kwh: float | None = None
+    home_month_kwh: float | None = None
+    # True when ``values`` are lifetime counters rather than day totals; the
+    # tracker then derives the day/month deltas from persisted baselines.
+    cumulative: bool = False
 
     @property
     def values(self) -> dict[str, float]:
@@ -381,6 +392,19 @@ class DeviceEnergy:
             "battery_charge_kwh": self.battery_charge_kwh,
             "battery_discharge_kwh": self.battery_discharge_kwh,
             "home_kwh": self.home_kwh,
+        }
+        return {key: value for key, value in mapped.items() if value is not None}
+
+    @property
+    def month_values(self) -> dict[str, float]:
+        """Return the month channels that carry a value, keyed like ``EnergyTotals``."""
+        mapped = {
+            "solar_month_kwh": self.solar_month_kwh,
+            "grid_import_month_kwh": self.grid_import_month_kwh,
+            "grid_export_month_kwh": self.grid_export_month_kwh,
+            "battery_charge_month_kwh": self.battery_charge_month_kwh,
+            "battery_discharge_month_kwh": self.battery_discharge_month_kwh,
+            "home_month_kwh": self.home_month_kwh,
         }
         return {key: value for key, value in mapped.items() if value is not None}
 
@@ -741,7 +765,7 @@ def parse_plant_power(payload: Any, plant_id: str | None = None) -> PlantPower:
     """
     records = _records(payload)
     record = records[0] if records else _body(payload)
-    soc = _as_float(_first(record, ("emsSoc", "soc", "batterySoc", "battSoc")))
+    soc = _as_float(_first(record, _SOC_KEYS))
     grid_power = _as_float(_first(record, ("gridPower", "gridPowerW")))
     ct_power = _as_float(_first(record, ("ctPower", "ctPowerW")))
     if grid_power in (None, 0.0) and ct_power not in (None, 0.0):
@@ -1041,6 +1065,52 @@ def parse_device_basic(payload: Any) -> OpenApiDevice | None:
     return _device(body) if body else None
 
 
+def _find_mapping_with_keys(
+    value: Any, keys: Sequence[str], depth: int = 3
+) -> Mapping[str, Any] | None:
+    """Find the innermost/first mapping that carries any of ``keys``.
+
+    Detail endpoints normally return the record directly under ``data``. A
+    wrapper introduced by a gateway (for example ``data.powerData``) must not
+    turn a valid answer into "no values"; only known field names are matched.
+    """
+    if depth < 0 or not isinstance(value, Mapping):
+        return None
+    if any(key in value for key in keys):
+        return value
+    for nested in value.values():
+        if isinstance(nested, Mapping):
+            found = _find_mapping_with_keys(nested, keys, depth - 1)
+            if found is not None:
+                return found
+        elif isinstance(nested, list):
+            for item in nested:
+                if isinstance(item, Mapping):
+                    found = _find_mapping_with_keys(item, keys, depth - 1)
+                    if found is not None:
+                        return found
+    return None
+
+
+_DEVICE_POWER_KEYS: Final = (
+    "pvPower",
+    "pvPowerW",
+    "pvTotalPower",
+    "emsPower",
+    "batteryPower",
+    "battPower",
+    "gridPower",
+    "gridPowerW",
+    "ctPower",
+    "ctPowerW",
+    "meterPower",
+    "loadPower",
+    "loadPowerW",
+    "homeLoad",
+    *_SOC_KEYS,
+)
+
+
 def parse_device_power(payload: Any, device_sn: str | None = None) -> DevicePower:
     """Parse ``/openApi/data/devicePowerData/{deviceSn}``.
 
@@ -1055,14 +1125,17 @@ def parse_device_power(payload: Any, device_sn: str | None = None) -> DevicePowe
     """
     records = _records(payload)
     record = records[0] if records else _body(payload)
+    if not any(key in record for key in _DEVICE_POWER_KEYS):
+        nested = _find_mapping_with_keys(payload, _DEVICE_POWER_KEYS)
+        if nested is not None:
+            record = nested
     return DevicePower(
         device_sn=_clean_text(_first(record, _DEVICE_SN_KEYS)) or device_sn,
         pv_power_w=_as_float(_first(record, ("pvPower", "pvPowerW", "pvTotalPower"))),
         battery_soc=_as_float(
-            # ``emsSoc`` is the documented field; older firmware spells it
-            # ``soc``/``batterySoc``. The aliases only fill a missing value, so
-            # a measured 0 stays a real 0 %.
-            _first(record, ("emsSoc", "soc", "batterySoc", "battSoc"))
+            # Documented field plus verified service-field aliases. The
+            # aliases only fill a missing value; a measured 0 stays a real 0 %.
+            _first(record, _SOC_KEYS)
         ),
         battery_power_w=_as_float(
             _first(record, ("emsPower", "batteryPower", "battPower"))

@@ -38,7 +38,7 @@ override the assumptions in §1.3.
 
 | Topic | Confirmed |
 | --- | --- |
-| Host | `/openApi/**` is served by **shine-api** (`https://shine-api.felicitysolar.com`), not by `open-api` |
+| Host | Historical answer (2026-11-03): `/openApi/**` on **shine-api**; superseded on 2026-12-24 by the customer decision to use **`open-api`** for all `/openApi/**` calls (`https://open-api.felicitysolar.com` / `https://open-api-eu.felicitysolar.com`) |
 | Auth header | `Authorization: Bearer_<token>` (underscore) |
 | Token scope | The token from `/openApi/sec/login` is only valid for paths starting with `openApi` |
 | Refresh | `/openApi/sec/refreshToken` returns a **new** token; the old one is replaced |

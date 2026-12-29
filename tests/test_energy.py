@@ -256,3 +256,159 @@ async def test_home_consumption_pauses_when_a_channel_is_missing(hass) -> None:
     assert resumed.home_kwh == pytest.approx(2.0)
     # Solar keeps running through the gap because that channel stayed valid.
     assert resumed.solar_kwh == pytest.approx(4.0)
+
+
+def test_energy_reset_times_are_local_midnight_boundaries() -> None:
+    from datetime import UTC, datetime, timedelta, timezone
+
+    from custom_components.felicity_energy.energy import energy_reset_times
+
+    tz = timezone(timedelta(hours=8))
+    day, month = energy_reset_times(tz)
+    assert day.utcoffset() == timedelta(0)
+    assert month.utcoffset() == timedelta(0)
+    local_day = day.astimezone(tz)
+    local_month = month.astimezone(tz)
+    assert (local_day.hour, local_day.minute, local_day.second) == (0, 0, 0)
+    assert (local_month.day, local_month.hour) == (1, 0)
+    assert month <= day
+    assert day <= datetime.now(UTC)
+
+
+@pytest.mark.asyncio
+async def test_month_counters_survive_a_restart(hass) -> None:
+    tracker = EnergyTracker(hass, "month-restart", max_gap_seconds=4000)
+    tracker.update_day(
+        "2026-12-28",
+        {"solar_kwh": 10.0},
+        month_values={"solar_month_kwh": 300.0, "home_month_kwh": 600.0},
+    )
+    await tracker.async_save()
+
+    restored = EnergyTracker(hass, "month-restart", max_gap_seconds=4000)
+    await restored.async_load()
+    totals = restored.update_day(
+        "2026-12-28",
+        {"solar_kwh": 14.0},
+        month_values={"solar_month_kwh": 304.0, "home_month_kwh": 606.0},
+    )
+
+    assert totals.solar_kwh == pytest.approx(14.0)
+    assert totals.solar_month_kwh == pytest.approx(304.0)
+    assert totals.home_month_kwh == pytest.approx(606.0)
+
+
+def test_cumulative_counters_derive_day_and_month_deltas(hass) -> None:
+    """Older firmware serves lifetime counters; deltas follow local boundaries."""
+    tracker = EnergyTracker(hass, "cumulative", max_gap_seconds=4000)
+
+    totals = tracker.update_cumulative("2026-12-28", {"solar_kwh": 1000.0})
+    assert totals.solar_kwh == pytest.approx(0.0)
+    assert totals.solar_month_kwh == pytest.approx(0.0)
+
+    totals = tracker.update_cumulative("2026-12-28", {"solar_kwh": 1010.0})
+    assert totals.solar_kwh == pytest.approx(10.0)
+    assert totals.solar_month_kwh == pytest.approx(10.0)
+
+    # The day baseline becomes the last lifetime value before midnight.
+    totals = tracker.update_cumulative("2026-12-29", {"solar_kwh": 1015.0})
+    assert totals.solar_kwh == pytest.approx(5.0)
+    assert totals.solar_month_kwh == pytest.approx(15.0)
+
+    # A new month resets the month baseline, not the day baseline.
+    totals = tracker.update_cumulative("2027-01-01", {"solar_kwh": 1020.0})
+    assert totals.solar_kwh == pytest.approx(5.0)
+    assert totals.solar_month_kwh == pytest.approx(5.0)
+
+
+@pytest.mark.asyncio
+async def test_cumulative_baselines_survive_a_restart(hass) -> None:
+    tracker = EnergyTracker(hass, "cumulative-restart", max_gap_seconds=4000)
+    tracker.update_cumulative("2026-12-28", {"solar_kwh": 1000.0})
+    tracker.update_cumulative("2026-12-28", {"solar_kwh": 1010.0})
+    await tracker.async_save()
+
+    restored = EnergyTracker(hass, "cumulative-restart", max_gap_seconds=4000)
+    await restored.async_load()
+    totals = restored.update_cumulative("2026-12-28", {"solar_kwh": 1022.0})
+
+    assert totals.solar_kwh == pytest.approx(22.0)
+    assert totals.solar_month_kwh == pytest.approx(22.0)
+
+
+@pytest.mark.asyncio
+async def test_month_counter_sums_measured_days_without_native_month(hass) -> None:
+    tracker = EnergyTracker(hass, "derived-month", max_gap_seconds=4000)
+    assert tracker.update_day("2026-12-28", {"solar_kwh": 10.0}).solar_month_kwh == (
+        pytest.approx(10.0)
+    )
+    assert tracker.update_day("2026-12-29", {"solar_kwh": 7.0}).solar_month_kwh == (
+        pytest.approx(17.0)
+    )
+    # The same day's later value replaces its earlier value.
+    assert tracker.update_day("2026-12-29", {"solar_kwh": 9.0}).solar_month_kwh == (
+        pytest.approx(19.0)
+    )
+    assert tracker.has_month_values is True
+
+    await tracker.async_save()
+    restored = EnergyTracker(hass, "derived-month", max_gap_seconds=4000)
+    await restored.async_load()
+    totals = restored.update_day("2026-12-29", {"solar_kwh": 11.0})
+    assert totals.solar_month_kwh == pytest.approx(21.0)
+
+    # A new month starts its own sum.
+    totals = restored.update_day("2027-01-01", {"solar_kwh": 3.0})
+    assert totals.solar_month_kwh == pytest.approx(3.0)
+
+
+@pytest.mark.asyncio
+async def test_partial_native_month_accumulates_missing_channels(hass) -> None:
+    """Channels without a native month counter are summed from their days."""
+    tracker = EnergyTracker(hass, "partial-month", max_gap_seconds=4000)
+    totals = tracker.update_day(
+        "2026-12-28",
+        {"solar_kwh": 10.0, "home_kwh": 4.0},
+        month_values={"solar_month_kwh": 300.0},
+    )
+    assert totals.solar_month_kwh == pytest.approx(300.0)
+    assert totals.home_month_kwh == pytest.approx(4.0)
+
+    totals = tracker.update_day(
+        "2026-12-29",
+        {"solar_kwh": 7.0, "home_kwh": 5.0},
+        month_values={"solar_month_kwh": 307.0},
+    )
+    assert totals.solar_month_kwh == pytest.approx(307.0)
+    assert totals.home_month_kwh == pytest.approx(9.0)
+
+
+@pytest.mark.asyncio
+async def test_home_month_derived_from_lifetime_counter(hass) -> None:
+    """A corrupt HomeLoad month register falls back to the lifetime counter."""
+    tracker = EnergyTracker(hass, "home-lifetime-month", max_gap_seconds=4000)
+    totals = tracker.update_day("2026-12-28", {"home_kwh": 4.0}, home_total=1000.0)
+    # First reading of the month has no earlier baseline: month starts at 0.
+    assert totals.home_month_kwh == pytest.approx(0.0)
+
+    totals = tracker.update_day("2026-12-29", {"home_kwh": 7.0}, home_total=1100.0)
+    assert totals.home_month_kwh == pytest.approx(100.0)
+
+    await tracker.async_save()
+    restored = EnergyTracker(hass, "home-lifetime-month", max_gap_seconds=4000)
+    await restored.async_load()
+    totals = restored.update_day("2026-12-29", {"home_kwh": 8.0}, home_total=1110.0)
+    assert totals.home_month_kwh == pytest.approx(110.0)
+
+    # A native month value takes precedence over the lifetime derivation.
+    totals = restored.update_day(
+        "2026-12-29",
+        {"home_kwh": 8.0},
+        month_values={"home_month_kwh": 500.0},
+        home_total=1110.0,
+    )
+    assert totals.home_month_kwh == pytest.approx(500.0)
+
+    # A new month uses the last lifetime value before the boundary as baseline.
+    totals = restored.update_day("2027-01-01", {"home_kwh": 1.0}, home_total=1120.0)
+    assert totals.home_month_kwh == pytest.approx(10.0)

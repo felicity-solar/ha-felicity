@@ -11,9 +11,12 @@ Batteriestrom aus Home Assistant ändern, ohne die Felicity-App zu öffnen.
 
 ## Schritte
 
-Die Steuerung ist standardmäßig aktiv. Pro Anlage gibt es ein `select` und
+Die Steuerung ist standardmäßig aktiv. Pro Cloud-Anlage gibt es ein `select` und
 sechs `number`-Entities (Kategorie *Konfiguration*) sowie die Ansicht
-**Steuerung** im Dashboard.
+**Steuerung** im Dashboard. Lokale TCP-Geräte erhalten dieselben Entities und
+dieselbe bearbeitbare **Steuerung**-Karte; eine Anlage mit mehreren
+Wechselrichtern erhält eine Steuerung-Ansicht pro schreibbarem Gerät mit
+eigenem `device_key`.
 
 Zum Abschalten: **Einstellungen → Geräte & Dienste → Felicity Energy →
 Konfigurieren** → **Steuerung aktivieren** ausschalten → speichern. Die
@@ -59,7 +62,11 @@ Die tatsächlichen Grenzen und die Modus-Bezeichnungen kommen vom Gerät
 (`deviceSetting/params`). Meldet das Gerät keine Bezeichnungen und ist die
 Modellfamilie nicht bestätigt, entsteht **kein** Modus-Select; unter
 **Einstellungen → Reparaturen** erscheint ein Hinweis mit Modell und
-Seriennummer. Die Zahlen-Entities bleiben verfügbar.
+Seriennummer. Die Zahlen-Entities bleiben verfügbar. Lokales TCP nutzt das
+verifizierte Registerprofil (`modbus_profiles.py`); bei IVGM8K gelten die
+dokumentierten Grenzen und die Einzelgerät-Rolle `standalone`, da das Protokoll
+kein Rollenregister kennt. Die Bereichsprüfung erfolgt weiter lokal und der
+Wert wird nach 30 s vom Gerät zurückgelesen.
 
 ---
 
@@ -70,7 +77,7 @@ Seriennummer. Die Zahlen-Entities bleiben verfügbar.
 - **Nur Master und Stand-alone.** Slaves und unbekannte Rollen werden lokal
   abgelehnt.
 - **Maximal zwei Schreibvorgänge pro Minute und Gerät.**
-- **Nur das geänderte Feld** geht an die Cloud.
+- **Nur das geänderte Feld** geht an das Gerät bzw. die Cloud.
 - **Keine erfundenen Werte:** Nach 30 Sekunden wird zurückgelesen. Bleibt der
   Wert gleich, ist der Schreibvorgang gescheitert — die Entity zeigt weiter den
   tatsächlich gemeldeten Wert.

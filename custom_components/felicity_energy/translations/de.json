@@ -4,10 +4,17 @@
     "step": {
       "user": {
         "title": "Felicity Energy",
-        "description": "Die Anmeldung braucht das Open-API-Passwort, das Felicity für dieses Konto freigibt — das FSolar-App-Passwort funktioniert nicht.",
+        "description": "Anlagen aus der Felicity Cloud lesen oder Wechselrichter direkt über das lokale Netz verbinden.",
+        "data": {
+          "connection": "Verbindung"
+        }
+      },
+      "cloud_login": {
+        "title": "Felicity-Cloud-Konto",
+        "description": "Cloud-Verbindungen brauchen das Open-API-Passwort, das Felicity für dieses Konto freigegeben hat — das FSolar-App-Passwort funktioniert nicht.",
         "data": {
           "server": "Server",
-          "auth_mode": "Anmeldeverfahren",
+          "login_method": "Anmeldeverfahren",
           "username": "E-Mail-Adresse",
           "password": "Open-API-Passwort"
         }
@@ -30,6 +37,32 @@
         "data": {
           "plants": "Anlagen"
         }
+      },
+      "tcp_device": {
+        "title": "Lokale TCP-Verbindung",
+        "description": "Den Wechselrichter direkt über das lokale Netz verbinden. IP-Adresse, Port und Anlagenname eingeben; Geräte mit gleichem Anlagennamen werden zu einem Energiesystem zusammengefasst. Das Gerät wird vor dem Hinzufügen einmalig gelesen.\n\nHinzugefügte Geräte:\n{devices}\n\nZusammengefasste Anlagen:\n{plants}",
+        "data": {
+          "connection": "Verbindung",
+          "host": "IP-Adresse",
+          "port": "Port",
+          "plant_name": "Anlagenname",
+          "unit_id": "Modbus-Unit-ID (Standard 1)",
+          "device_name": "Gerätename"
+        }
+      },
+      "tcp_add_another": {
+        "title": "Weiteren Wechselrichter hinzufügen?",
+        "description": "Weiteren Endpunkt hinzufügen oder zur zusammengefassten Übersicht weitergehen.\n\nHinzugefügte Geräte:\n{devices}\n\nZusammengefasste Anlagen:\n{plants}",
+        "data": {
+          "add_another": "Weiteren Wechselrichter hinzufügen"
+        }
+      },
+      "tcp_confirm": {
+        "title": "Anlagen und Geräte bestätigen",
+        "description": "Das ist das zusammengefasste Ergebnis. Jede Anlage wird ein eigenes Energiesystem.\n\n{plants}\n\nGeräte:\n{devices}",
+        "data": {
+          "edit": "Zurück zur Bearbeitung"
+        }
       }
     },
     "error": {
@@ -40,7 +73,24 @@
       "server_upgrade_required": "Die Felicity Cloud hat diese Client-Generation abgelehnt (Code 1006062). Prüfe, ob der gewählte Server zum Konto passt (International oder Europe), und aktualisiere die Integration auf die aktuelle Version.",
       "unknown": "Unerwarteter Fehler. Details stehen im Home-Assistant-Protokoll.",
       "no_plants_selected": "Wähle mindestens eine Anlage.",
-      "required": "Dieses Feld ist erforderlich."
+      "required": "Dieses Feld ist erforderlich.",
+      "no_modbus_data": "Das Modbus-Gerät hat geantwortet, aber keinen verwertbaren Messwert geliefert.",
+      "modbus_cannot_connect": "Das Modbus-Gerät ist unter dieser IP-Adresse und diesem Port nicht erreichbar.",
+      "unsupported_profile": "Das gewählte Geräteprofil ist nicht verifiziert oder existiert nicht.",
+      "modbus_unit_mismatch": "Die Unit-ID ist bereits vergeben oder die Geräteidentität passt nicht.",
+      "modbus_register_rejected": "Das Gerät hat einen Registerblock abgelehnt (Modbus-Exception); seine Registerkarte weicht vom verifizierten Profil ab. Modell prüfen.",
+      "modbus_hub_missing": "Der angegebene Modbus-Hub ist nicht in configuration.yaml konfiguriert.",
+      "invalid_unit_id": "Modbus-Unit-ID zwischen 1 und 247 eingeben.",
+      "invalid_host": "Hostname oder IP-Adresse ohne Schema und Pfad eingeben.",
+      "invalid_port": "TCP-Port zwischen 1 und 65535 eingeben.",
+      "endpoint_taken": "Diese Kombination aus Host, Port und Unit-ID ist bereits eingerichtet.",
+      "modbus_profile_unmatched": "Kein verifiziertes Geräteprofil passt zu diesem Wechselrichter. Seine Registerkarte muss erst bestätigt werden.",
+      "modbus_device_class_unsupported": "Das Gerät meldet eine nicht unterstützte Geräteklasse. Seine Registerkarte muss erst bestätigt werden, bevor es gelesen werden kann.",
+      "no_verified_profiles": "Es ist noch kein verifiziertes Modbus-Geräteprofil verfügbar; ein lokaler Wechselrichter kann daher nicht hinzugefügt werden.",
+      "modbus_identity_changed": "Die Geräteidentität hat sich geändert; Gerät neu konfigurieren.",
+      "modbus_role_unverified": "Schreibrolle konnte nicht verifiziert werden; das Gerät bleibt schreibgeschützt.",
+      "modbus_source_device_missing": "Für diese Anlagensumme ist kein Quellgerät konfiguriert.",
+      "modbus_no_devices": "Vor dem Abschließen mindestens einen Wechselrichter hinzufügen."
     },
     "abort": {
       "already_configured": "Dieses Felicity-Konto ist bereits eingerichtet. Öffne Einstellungen → Geräte & Dienste → Felicity Energy und füge weitere Anlagen über „Anlage hinzufügen“ hinzu (der +-Button neben „Gerät hinzufügen“).",
@@ -50,7 +100,9 @@
       "reconfigure_not_supported": "Dieser Eintrag kann nicht neu konfiguriert werden.",
       "account_change_not_supported": "Diese Integration ist bereits für ein anderes Konto eingerichtet. „Neu konfigurieren“ behält das bestehende Konto; für ein anderes Konto eine neue Integration anlegen.",
       "no_devices": "Das Konto enthält keinen eigenständigen Wechselrichter und keinen Master. Es gibt also kein Gerät, das verbunden werden könnte.",
-      "no_plants": "Für dieses Konto wurde kein Gerät gefunden. Lege in der Felicity-App eine Anlage an (mit Master oder eigenständigem Wechselrichter) und versuche es erneut."
+      "no_plants": "Für dieses Konto wurde kein Gerät gefunden. Lege in der Felicity-App eine Anlage an (mit Master oder eigenständigem Wechselrichter) und versuche es erneut.",
+      "modbus_no_source": "Diese Anlage hat keine Geräte-Subentries.",
+      "modbus_no_devices": "Vor dem Abschließen mindestens einen Wechselrichter hinzufügen."
     }
   },
   "options": {
@@ -68,10 +120,15 @@
     }
   },
   "selector": {
-    "auth_mode": {
+    "connection": {
       "options": {
-        "login": "Mit E-Mail und Passwort anmelden",
-        "demo": "Demo-Modus (simulierte Werte, keine Zugangsdaten)"
+        "cloud": "Felicity Cloud (Open API)",
+        "local_tcp": "Lokale TCP-Verbindung"
+      }
+    },
+    "login_method": {
+      "options": {
+        "open_api": "E-Mail-Adresse und Open-API-Passwort"
       }
     },
     "grid_power_sign": {
@@ -120,7 +177,25 @@
         "name": "Batterieentladung Energie"
       },
       "home_energy": {
-        "name": "Hausverbrauch (kumuliert)"
+        "name": "Hausverbrauch (heute)"
+      },
+      "solar_month_energy": {
+        "name": "Solarenergie (Monat)"
+      },
+      "grid_import_month_energy": {
+        "name": "Netzbezug Energie (Monat)"
+      },
+      "grid_export_month_energy": {
+        "name": "Netzeinspeisung Energie (Monat)"
+      },
+      "battery_charge_month_energy": {
+        "name": "Batterieladung Energie (Monat)"
+      },
+      "battery_discharge_month_energy": {
+        "name": "Batterieentladung Energie (Monat)"
+      },
+      "home_month_energy": {
+        "name": "Hausverbrauch (Monat)"
       },
       "collector_sn": {
         "name": "Collector-Seriennummer"
@@ -130,6 +205,9 @@
       },
       "device_status": {
         "name": "Gerätestatus"
+      },
+      "work_mode": {
+        "name": "Arbeitsmodus"
       },
       "device_model": {
         "name": "Gerätemodell"
@@ -181,11 +259,12 @@
       },
       "plant_battery_soc": {
         "name": "Anlage Batterieladestand"
-      }
-    },
-    "binary_sensor": {
+      },
       "problem": {
         "name": "Störung"
+      },
+      "alarm": {
+        "name": "Alarm"
       }
     },
     "select": {
@@ -224,21 +303,24 @@
     "plant": {
       "entry_type": "Anlage",
       "initiate_flow": {
-        "user": "Anlage hinzufügen",
-        "reconfigure": "Anlage neu konfigurieren"
+        "user": "Anlage hinzufügen"
       },
       "step": {
         "user": {
           "title": "Anlage hinzufügen",
-          "description": "Wähle eine weitere Anlage dieses Kontos.",
+          "description": "Wähle eine weitere Anlage dieses Kontos oder benenne eine Anlage für die lokale TCP-Verbindung.",
           "data": {
-            "plants": "Anlage"
+            "plants": "Anlage",
+            "plant_id": "Anlagen-ID",
+            "plant_name": "Anlagenname"
           }
         }
       },
       "abort": {
         "no_plants_left": "Alle Anlagen dieses Kontos sind bereits eingerichtet.",
-        "demo_not_supported": "Demo-Einträge enthalten ihre eine simulierte Anlage; es gibt nichts hinzuzufügen."
+        "demo_not_supported": "Demo-Einträge enthalten ihre eine simulierte Anlage; es gibt nichts hinzuzufügen.",
+        "already_configured": "Diese Anlage ist bereits eingerichtet.",
+        "modbus_source_device_missing": "Zuerst einen Geräte-Subentry zu dieser Anlage hinzufügen."
       },
       "error": {
         "no_plants_selected": "Wähle eine Anlage.",
@@ -246,7 +328,61 @@
         "invalid_auth": "Die Zugangsdaten dieses Eintrags wurden abgelehnt. Integration neu authentifizieren und erneut versuchen.",
         "no_data": "Das Konto hat keine Anlagen geliefert.",
         "api_error": "Felicity Cloud hat einen unerwarteten API-Fehler gemeldet.",
+        "already_configured": "Diese Anlage ist bereits eingerichtet.",
         "unknown": "Unerwarteter Fehler. Details stehen im Home-Assistant-Protokoll."
+      }
+    },
+    "modbus_device": {
+      "entry_type": "Wechselrichter",
+      "initiate_flow": {
+        "user": "Wechselrichter hinzufügen",
+        "reconfigure": "Wechselrichter neu konfigurieren"
+      },
+      "step": {
+        "user": {
+          "title": "Wechselrichter hinzufügen",
+          "description": "Wechselrichter im lokalen Netz hinzufügen (einmal gelesen). Das Geräteprofil wird über das gemeldete Modell zugeordnet.",
+          "data": {
+            "host": "IP-Adresse",
+            "port": "Port",
+            "plant_id": "Anlage",
+            "unit_id": "Modbus-Unit-ID (Standard 1)",
+            "device_name": "Gerätename"
+          }
+        },
+        "reconfigure": {
+          "title": "Wechselrichter neu konfigurieren",
+          "description": "Adresse dieses Wechselrichters aktualisieren. Das Geräteprofil wird über das gemeldete Modell zugeordnet.",
+          "data": {
+            "host": "IP-Adresse",
+            "port": "Port",
+            "plant_id": "Anlage",
+            "unit_id": "Modbus-Unit-ID (Standard 1)",
+            "device_name": "Gerätename"
+          }
+        }
+      },
+      "abort": {
+        "modbus_source_device_missing": "Zuerst einen Anlagen-Subentry hinzufügen.",
+        "no_verified_profiles": "Es ist noch kein verifiziertes Modbus-Geräteprofil verfügbar; ein weiterer Wechselrichter kann daher nicht hinzugefügt werden.",
+        "reconfigure_successful": "Der Wechselrichter wurde aktualisiert."
+      },
+      "error": {
+        "invalid_unit_id": "Modbus-Unit-ID zwischen 1 und 247 eingeben.",
+        "invalid_host": "Hostname oder IP-Adresse ohne Schema und Pfad eingeben.",
+        "invalid_port": "TCP-Port zwischen 1 und 65535 eingeben.",
+        "endpoint_taken": "Diese Kombination aus Host, Port und Unit-ID ist bereits eingerichtet.",
+        "modbus_unit_mismatch": "Diese Unit-ID wird von einem anderen Wechselrichter verwendet.",
+        "modbus_register_rejected": "Das Gerät hat einen Registerblock abgelehnt; es nutzt diese Registerkarte nicht.",
+        "modbus_profile_unmatched": "Kein verifiziertes Geräteprofil passt zu diesem Wechselrichter.",
+        "modbus_device_class_unsupported": "Diese Geräteklasse wird nicht unterstützt.",
+        "no_modbus_data": "Das Gerät lieferte keinen verwertbaren Messwert.",
+        "no_verified_profiles": "Es ist noch kein verifiziertes Modbus-Geräteprofil verfügbar.",
+        "unsupported_profile": "Das Geräteprofil ist nicht verifiziert.",
+        "modbus_hub_missing": "Der Modbus-Hub ist nicht konfiguriert.",
+        "modbus_cannot_connect": "Das Modbus-Gerät ist unter dieser IP-Adresse und diesem Port nicht erreichbar.",
+        "cannot_connect": "Das Modbus-Gerät ist nicht erreichbar.",
+        "unknown": "Unerwarteter Fehler. Siehe Home-Assistant-Log."
       }
     }
   },
@@ -254,6 +390,28 @@
     "unknown_device_family": {
       "title": "Steuerung für dieses Wechselrichter-Modell nicht verfügbar",
       "description": "Für das Modell **{model}** (Seriennummer {device_sn}) sind die Betriebsmodus-Bezeichnungen nicht bestätigt; deshalb wird die Modus-Auswahl nicht angelegt. Die übrigen Einstellungen bleiben verfügbar. Bitte Modell und Seriennummer in einem GitHub-Issue melden, damit ein Geräteprofil ergänzt wird."
+    },
+    "modbus_controls_unsupported": {
+      "title": "Steuerung für dieses Modbus-Gerät nicht verfügbar",
+      "description": "Gerät {device} hat kein verifiziertes schreibbares Profil. Es wurden keine Steuerelemente erstellt."
+    },
+    "modbus_role_unverified": {
+      "title": "Schreibrolle nicht verifiziert",
+      "description": "Gerät {device} hat keine verifizierte Master- oder Standalone-Rolle gemeldet. Schreiben ist deaktiviert."
+    },
+    "modbus_source_device_missing": {
+      "title": "Quellgerät der Anlage fehlt",
+      "description": "Das Quellgerät für Anlage {plant} wurde entfernt. Bitte ein neues Quellgerät wählen."
+    }
+  },
+  "services": {
+    "set_settings": {
+      "fields": {
+        "device_key": {
+          "name": "Geräteschlüssel",
+          "description": "Modbus-Geräte-Subentry-ID. Für Modbus-Einträge erforderlich; Cloud-Einträge nutzen weiter plant_id."
+        }
+      }
     }
   }
 }

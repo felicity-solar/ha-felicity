@@ -10,7 +10,9 @@ des ausgewählten Wechselrichters (Hosts) statt der Anlagenwerte und wurde am
 
 ## Was das Dashboard enthält
 
-Jedes Dashboard hat drei Ansichten und nutzt alle Sensoren des Kontos:
+Jedes Dashboard hat drei Ansichten und nutzt alle Sensoren des Kontos. Ist die
+Steuerung aktiviert (Standard), erhält jedes schreibbare Gerät zusätzlich eine
+bearbeitbare **Steuerung**-Ansicht (siehe unten und [controls](controls.md)).
 
 ### Übersicht
 
@@ -26,9 +28,9 @@ Jedes Dashboard hat drei Ansichten und nutzt alle Sensoren des Kontos:
 
 | Karte | Inhalt |
 |---|---|
-| **Energiezähler** | Alle sechs kWh-Sensoren (Solar, Netzbezug/-einspeisung, Batterie laden/entladen, Hausverbrauch) |
-| **Tagesenergie (7 Tage)** | Balkendiagramm der Tagessummen |
-| **Monatsenergie (12 Monate)** | Balkendiagramm der Monatssummen |
+| **Energiezähler (heute, kWh)** | Alle sechs Tages-kWh-Sensoren (Solar, Netzbezug/-einspeisung, Batterie laden/entladen, Hausverbrauch) |
+| **Tagesenergie (7 Tage)** | Balkendiagramm der sechs Tageszähler: aktueller Tag als Live-Zählerstand, abgeschlossene Tage aus der Langzeitstatistik |
+| **Monatsenergie (12 Monate)** | Balkendiagramm der sechs Monatszähler: aktueller Monat als Live-Zählerstand, abgeschlossene Monate aus der Langzeitstatistik |
 | **Leistungsbilanz (7 Tage)** | Stundenmittel von Solar, Batterie und Netz |
 
 ### Diagnose
@@ -49,6 +51,25 @@ erst, wenn ihre Entität einen Wert hat. Die Gauge-Karte von Home Assistant
 rendert für `unknown` sonst dauerhaft „Entität ist nicht-numerisch“ — bei
 Konten ohne Open-API-Zugang wäre die Diagnose-Ansicht damit eine Fehlerwand.
 Die vollständige Liste darunter zeigt die Sensoren weiterhin als `unknown`.
+
+### Steuerung (Cloud und lokales TCP)
+
+Schreibbare Geräte erhalten eine bearbeitbare **Steuerung**-Ansicht mit
+derselben `custom:felicity-controls-card` wie eine Cloud-Anlage. Sie zeigt den
+Betriebsmodus (`select`) und die sechs schreibbaren Grenzen (`number`):
+
+| Karte | Inhalt |
+|---|---|
+| **Hinweis** | Erst lesen, dann schreiben, zwei Writes pro Minute, Read-back nach 30 s, nur Master und Stand-alone |
+| **Einstellungen** | Betriebsmodus, die vier Auto-Charge-SoC-Grenzen und die maximalen Lade-/Entladeströme mit **Speichern**-Schaltfläche |
+
+Änderungen bleiben bis **Speichern** lokal im Formular; danach gehen alle
+geänderten Felder in einer Anfrage raus. Eine lokale TCP-Anlage mit mehreren
+Wechselrichtern erhält eine Steuerung-Ansicht pro schreibbarem Gerät, jeweils
+mit eigenem `device_key`. Nach 30 Sekunden werden die Werte zurückgelesen;
+bleibt ein Wert gleich, ist der Schreibvorgang gescheitert. Fehlende Werte
+bleiben `unknown`, es wird nichts angenommen. Ohne schreibbare Steuerung
+entfällt die Ansicht.
 
 <!-- screenshot: auto-generated dashboard -->
 
